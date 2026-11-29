@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, House, Trophy } from '@lucide/vue'
-import { Capacitor } from '@capacitor/core'
+import { App as CapacitorApp } from '@capacitor/app'
+import { Browser } from '@capacitor/browser'
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core'
 import AdsBanner from './components/AdsBanner.vue'
 import AdminChatDashboard from './components/AdminChatDashboard.vue'
 import AdminContentDashboard from './components/AdminContentDashboard.vue'
@@ -25,6 +27,7 @@ import { formatCurrency } from './lib/currency'
 type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'games' | 'leaderboard' | 'promote'
 type AdminSection = 'content' | 'donors' | 'chat'
 type WalletSession = { address: string; token: string } | null
+type AndroidAppUpdate = { versionName: string; versionCode: number; downloadUrl: string }
 const appPagePaths: Record<AppPage, string> = {
   landing: '/',
   scanner: '/scanner',
@@ -321,12 +324,17 @@ watch(activePage, (page) => {
   if (window.location.pathname !== path) window.history.pushState({}, '', path)
 })
 const isNativeApp = Capacitor.isNativePlatform()
+const isAndroidNativeApp = isNativeApp && Capacitor.getPlatform() === 'android'
 const adminSection = ref<AdminSection>('content')
 const currentSlide = ref(0)
 const announcementTouchStartX = ref<number | null>(null)
 const installPrompt = ref<InstallPromptEvent | null>(null)
 const installMessage = ref('')
 const appRewardClaiming = ref(false)
+const androidAppUpdate = ref<AndroidAppUpdate | null>(null)
+const androidAppUpdateError = ref('')
+const checkingAndroidUpdate = ref(false)
+const openingAndroidUpdate = ref(false)
 const isAndroidDevice = /android/i.test(navigator.userAgent)
 const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -1023,6 +1031,8 @@ let ownerDashboardTimer: number | undefined
 let watchlistPriceTimer: number | undefined
 let favoritePriceTimer: number | undefined
 let notificationClockTimer: number | undefined
+let appUpdateCheckTimer: number | undefined
+let appStateListener: PluginListenerHandle | undefined
 let marketRefreshInProgress = false
 
 function captureInstallPrompt(event: Event) {
@@ -1058,6 +1068,74 @@ async function claimAppDownloadBonus(actionMessage: string) {
     installMessage.value = `${actionMessage} The bonus could not be recorded: ${reason}`
   } finally {
     appRewardClaiming.value = false
+  }
+}
+
+async function checkAndroidAppUpdate() {
+  if (!isAndroidNativeApp || checkingAndroidUpdate.value) return
+  const siteUrl = import.meta.env.VITE_PUBLIC_APP_URL?.trim()
+  if (!siteUrl) {
+    androidAppUpdateError.value = 'Update checks are not configured. Please contact support.'
+    return
+  }
+
+  checkingAndroidUpdate.value = true
+  androidAppUpdateError.value = ''
+  try {
+    const siteOrigin = new URL(siteUrl)
+    if (siteOrigin.protocol !== 'https:') throw new Error('The public app URL must use HTTPS.')
+
+    const manifestUrl = new URL('/app-update.json', siteOrigin)
+    manifestUrl.searchParams.set('t', Date.now().toString())
+    const response = await fetch(manifestUrl, { cache: 'no-store' })
+    if (!response.ok) throw new Error(`Update manifest request failed (${response.status}).`)
+
+    const payload: unknown = await response.json()
+    if (
+      typeof payload !== 'object'
+      || payload === null
+      || !('versionName' in payload)
+      || typeof payload.versionName !== 'string'
+      || !('versionCode' in payload)
+      || typeof payload.versionCode !== 'number'
+      || !Number.isSafeInteger(payload.versionCode)
+      || !('apkPath' in payload)
+      || typeof payload.apkPath !== 'string'
+    ) {
+      throw new Error('The update manifest is invalid.')
+    }
+
+    const apkUrl = new URL(payload.apkPath, siteOrigin)
+    if (apkUrl.origin !== siteOrigin.origin || !apkUrl.pathname.startsWith('/downloads/') || !apkUrl.pathname.toLowerCase().endsWith('.apk')) {
+      throw new Error('The update APK URL is invalid.')
+    }
+
+    const installedApp = await CapacitorApp.getInfo()
+    const installedVersionCode = Number(installedApp.build)
+    if (!Number.isSafeInteger(installedVersionCode)) throw new Error('The installed app version could not be read.')
+
+    androidAppUpdate.value = payload.versionCode > installedVersionCode
+      ? { versionName: payload.versionName, versionCode: payload.versionCode, downloadUrl: apkUrl.toString() }
+      : null
+  } catch (error) {
+    console.error('SHIBA RUG CHECKER app update check failed:', error)
+    androidAppUpdateError.value = 'Could not check for app updates. Tap to try again.'
+  } finally {
+    checkingAndroidUpdate.value = false
+  }
+}
+
+async function openAndroidAppUpdate() {
+  if (!androidAppUpdate.value || openingAndroidUpdate.value) return
+  openingAndroidUpdate.value = true
+  androidAppUpdateError.value = ''
+  try {
+    await Browser.open({ url: androidAppUpdate.value.downloadUrl })
+  } catch (error) {
+    console.error('SHIBA RUG CHECKER app update download could not open:', error)
+    androidAppUpdateError.value = 'Could not open the update download. Please try again.'
+  } finally {
+    openingAndroidUpdate.value = false
   }
 }
 
@@ -1107,8 +1185,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.13.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.13.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.14.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.14.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -1116,6 +1194,18 @@ function downloadAndroidApp() {
 }
 
 onMounted(() => {
+  if (isAndroidNativeApp) {
+    void checkAndroidAppUpdate()
+    appUpdateCheckTimer = window.setInterval(() => { void checkAndroidAppUpdate() }, 10 * 60 * 1000)
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void checkAndroidAppUpdate()
+    }).then((listener) => {
+      appStateListener = listener
+    }).catch((error: unknown) => {
+      console.error('SHIBA RUG CHECKER app update resume listener failed:', error)
+      androidAppUpdateError.value = 'Automatic update checks are unavailable. Tap to check manually.'
+    })
+  }
   window.addEventListener('popstate', handleHistoryNavigation)
   window.addEventListener('beforeinstallprompt', captureInstallPrompt)
   window.addEventListener('appinstalled', markPwaInstalled)
@@ -1150,6 +1240,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (appStateListener) void appStateListener.remove()
   window.removeEventListener('popstate', handleHistoryNavigation)
   window.removeEventListener('beforeinstallprompt', captureInstallPrompt)
   window.removeEventListener('appinstalled', markPwaInstalled)
@@ -1160,6 +1251,7 @@ onUnmounted(() => {
   window.clearInterval(watchlistPriceTimer)
   window.clearInterval(favoritePriceTimer)
   window.clearInterval(notificationClockTimer)
+  window.clearInterval(appUpdateCheckTimer)
   if (halloweenMessageTimer !== undefined) window.clearTimeout(halloweenMessageTimer)
 })
 </script>
@@ -1316,6 +1408,22 @@ onUnmounted(() => {
           <WalletButton @wallet-session="handleWalletSession" @wallet-signed-out="handleWalletSignedOut" @wallet-banned="handleWalletBanned" @account-deleted="handleAccountDeleted" />
         </div>
       </header>
+
+      <aside v-if="isAndroidNativeApp && androidAppUpdate" class="native-app-update-banner" role="status">
+        <div>
+          <span>APP UPDATE AVAILABLE <b>·</b> VERSION {{ androidAppUpdate.versionName }}</span>
+          <strong>A newer SHIBA RUG CHECKER app is ready.</strong>
+          <p>Download the latest Android app to get the newest improvements.</p>
+          <p v-if="androidAppUpdateError" class="native-app-update-action-error" role="alert">{{ androidAppUpdateError }}</p>
+        </div>
+        <button type="button" :disabled="openingAndroidUpdate" @click="openAndroidAppUpdate">
+          {{ openingAndroidUpdate ? 'OPENING…' : 'UPDATE APP' }} <span aria-hidden="true">↓</span>
+        </button>
+      </aside>
+      <div v-else-if="isAndroidNativeApp && androidAppUpdateError" class="native-app-update-error" role="status">
+        <span>{{ androidAppUpdateError }}</span>
+        <button type="button" @click="checkAndroidAppUpdate">CHECK AGAIN</button>
+      </div>
 
       <section v-if="activePage === 'landing'" class="landing-page home-landing">
         <section class="landing-announcements" aria-labelledby="landing-announcements-title">
