@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { clearAdminChatConversation, fetchAdminChatAttachment, fetchAdminChatMessages, sendAdminChatMessage, uploadAdminChatAttachment, type AdminChatMessage } from '../lib/api'
+import { clearAdminChatConversation, fetchAdminChatAttachment, fetchAdminChatMessages, publicProfileAvatarUrl, sendAdminChatMessage, uploadAdminChatAttachment, type AdminChatMessage } from '../lib/api'
+import { makeProfileAvatar } from '../lib/profileAvatar'
 
 const props = defineProps<{
   token: string
@@ -256,7 +257,14 @@ onBeforeUnmount(() => {
           class="admin-chat-message"
           :class="{ 'is-own-message': messageIsOwn(message) }"
         >
-          <div class="admin-chat-avatar" aria-hidden="true">{{ message.senderName.slice(0, 1).toUpperCase() }}</div>
+          <img
+            class="admin-chat-avatar"
+            :src="message.senderHasAvatar && message.senderUsername
+              ? publicProfileAvatarUrl(message.senderUsername, message.senderAvatarVersion)
+              : makeProfileAvatar(message.senderAvatarSeed || 0)"
+            alt=""
+            aria-hidden="true"
+          />
           <div class="admin-chat-message-body">
             <div class="admin-chat-message-meta">
               <strong>{{ messageIsOwn(message) ? 'You' : message.senderName }}</strong>
@@ -359,7 +367,7 @@ onBeforeUnmount(() => {
 @keyframes admin-chat-spin { to { transform: rotate(360deg); } }
 .admin-chat-message { display: flex; align-items: flex-start; gap: 10px; max-width: min(760px, 92%); }
 .admin-chat-message.is-own-message { align-self: flex-end; flex-direction: row-reverse; }
-.admin-chat-avatar { width: 31px; height: 31px; border-radius: 50%; border-color: rgba(129, 199, 157, .2); background: rgba(72, 131, 87, .15); color: #a6d9af; font-size: 12px; }
+.admin-chat-avatar { width: 31px; height: 31px; border-radius: 50%; border-color: rgba(129, 199, 157, .2); background: rgba(72, 131, 87, .15); object-fit: cover; }
 .is-own-message .admin-chat-avatar { border-color: rgba(255, 128, 61, .24); background: rgba(255, 128, 61, .12); color: #ff9a5c; }
 .admin-chat-message-body { min-width: 0; }
 .admin-chat-message-meta { display: flex; align-items: baseline; gap: 9px; margin: 0 2px 5px; }

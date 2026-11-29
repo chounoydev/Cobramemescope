@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { fetchRewardsLeaderboard, type RewardsLeaderboardEntry, type RewardsLeaderboardSort } from '../lib/api'
+import { fetchRewardsLeaderboard, publicProfileAvatarUrl, type RewardsLeaderboardEntry, type RewardsLeaderboardSort } from '../lib/api'
+import { makeProfileAvatar } from '../lib/profileAvatar'
 
 const props = defineProps<{ token?: string }>()
 const emit = defineEmits<{ openLogin: [] }>()
@@ -106,7 +107,12 @@ watch(() => props.token, () => load(true))
           :class="`leaderboard-podium-rank-${leader.rank}`"
         >
           <span class="leaderboard-podium-medal">{{ leader.rank === 1 ? '♛' : `#${leader.rank}` }}</span>
-          <span class="leaderboard-podium-avatar" aria-hidden="true">{{ (leader.username || 'S').slice(0, 1).toUpperCase() }}</span>
+          <img
+            class="leaderboard-podium-avatar"
+            :src="leader.hasAvatar ? publicProfileAvatarUrl(leader.username, leader.avatarVersion) : makeProfileAvatar(leader.avatarSeed)"
+            alt=""
+            aria-hidden="true"
+          />
           <strong>{{ leader.username || 'SHIBA MEMBER' }}</strong>
           <span class="leaderboard-podium-score" :class="`leaderboard-podium-score-${sort}`">
             <img v-if="sort === 'points'" src="/shiba-rug-checker-points-coin.png" alt="" />
@@ -141,7 +147,12 @@ watch(() => props.token, () => load(true))
                 <td><span class="leaderboard-rank" :class="`leaderboard-rank-${leader.rank}`">{{ String(leader.rank).padStart(2, '0') }}</span></td>
                 <th scope="row">
                   <span class="leaderboard-member">
-                    <span class="leaderboard-avatar" aria-hidden="true">{{ (leader.username || 'S').slice(0, 1).toUpperCase() }}</span>
+                    <img
+                      class="leaderboard-avatar"
+                      :src="leader.hasAvatar ? publicProfileAvatarUrl(leader.username, leader.avatarVersion) : makeProfileAvatar(leader.avatarSeed)"
+                      alt=""
+                      aria-hidden="true"
+                    />
                     {{ leader.username || 'SHIBA MEMBER' }}
                   </span>
                 </th>
@@ -195,7 +206,7 @@ watch(() => props.token, () => load(true))
 .leaderboard-podium-medal { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: rgba(196,211,219,.1); color: #d4e0e5; font: 800 .72rem 'DM Mono', monospace; }
 .leaderboard-podium-rank-1 .leaderboard-podium-medal { background: rgba(244,190,67,.17); color: #ffd36f; font-size: 1.15rem; }
 .leaderboard-podium-rank-3 .leaderboard-podium-medal { background: rgba(202,132,88,.13); color: #dfa17a; }
-.leaderboard-podium-avatar { display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid rgba(143,240,177,.28); border-radius: 50%; background: linear-gradient(135deg, rgba(143,240,177,.24), rgba(75,41,108,.5)); color: #e3f7e9; font-size: 1.1rem; font-weight: 800; }
+.leaderboard-podium-avatar { display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid rgba(143,240,177,.28); border-radius: 50%; background: linear-gradient(135deg, rgba(143,240,177,.24), rgba(75,41,108,.5)); object-fit: cover; }
 .leaderboard-podium-rank-1 .leaderboard-podium-avatar { width: 56px; height: 56px; border-color: rgba(244,190,67,.55); background: linear-gradient(135deg, rgba(244,190,67,.27), rgba(75,41,108,.5)); }
 .leaderboard-podium-card > strong { max-width: 100%; overflow: hidden; color: #edf4f4; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
 .leaderboard-podium-score { display: inline-flex; align-items: center; gap: 6px; font: 800 1.12rem 'DM Mono', monospace; }
@@ -223,7 +234,7 @@ watch(() => props.token, () => load(true))
 .leaderboard-rank-2 { background: rgba(196,211,219,.13); color: #d4e0e5; }
 .leaderboard-rank-3 { background: rgba(202,132,88,.13); color: #dfa17a; }
 .leaderboard-member { display: inline-flex; align-items: center; gap: 9px; }
-.leaderboard-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border: 1px solid rgba(143,240,177,.22); border-radius: 50%; background: linear-gradient(135deg, rgba(143,240,177,.2), rgba(75,41,108,.5)); color: #e3f7e9; font-size: .78rem; }
+.leaderboard-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border: 1px solid rgba(143,240,177,.22); border-radius: 50%; background: linear-gradient(135deg, rgba(143,240,177,.2), rgba(75,41,108,.5)); object-fit: cover; }
 .leaderboard-points { display: inline-flex; align-items: center; gap: 7px; color: #e0c3ff; font: 700 .8rem 'DM Mono', monospace; white-space: nowrap; }
 .leaderboard-points img { width: 28px; height: 28px; object-fit: contain; }
 .leaderboard-points small { color: #be91e9; font-size: .57rem; }

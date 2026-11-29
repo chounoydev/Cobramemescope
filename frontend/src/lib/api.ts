@@ -178,6 +178,10 @@ export type AdminChatMessage = {
   senderIdentityKey?: string
   senderWalletAddress: string
   senderName: string
+  senderUsername?: string | null
+  senderAvatarSeed?: number
+  senderHasAvatar?: boolean
+  senderAvatarVersion?: string | null
   message: string
   attachmentName: string | null
   attachmentContentType: string | null
@@ -276,6 +280,9 @@ export type DailyLoginReward = {
 export type RewardsLeaderboardEntry = {
   rank: number
   username: string
+  avatarSeed: number
+  hasAvatar: boolean
+  avatarVersion: string | null
   points: number
   invitedCount: number
 }
@@ -404,6 +411,12 @@ export type ContractScan = {
 
 const configuredApiBaseUrl = import.meta.env.VITE_API_URL?.trim() || ''
 const apiBaseUrl = import.meta.env.DEV ? '' : configuredApiBaseUrl
+
+export function publicProfileAvatarUrl(usernameValue: string, version?: string | null) {
+  const username = encodeURIComponent(usernameValue)
+  const cacheVersion = version ? `?v=${encodeURIComponent(version)}` : ''
+  return `${apiBaseUrl}/api/auth/public-profiles/${username}/avatar${cacheVersion}`
+}
 
 function resolveApiResourceUrl(url: string) {
   if (!url || /^(?:https?:)?\/\//i.test(url) || /^(?:data|blob):/i.test(url)) return url
@@ -731,7 +744,14 @@ export async function requestEvmWalletChallenge(address: string, chainId: number
   return { nonce: payload.nonce, message: payload.message }
 }
 
-export type AuthProfile = { username: string | null; avatarSeed: number; trackedWalletAddress?: string | null; deletionScheduledAt?: string | null }
+export type AuthProfile = {
+  username: string | null
+  avatarSeed: number
+  hasAvatar?: boolean
+  avatarVersion?: string | null
+  trackedWalletAddress?: string | null
+  deletionScheduledAt?: string | null
+}
 
 export async function verifyEvmWalletLogin(address: string, nonce: string, signature: string, inviteCode = ''): Promise<{ token: string; profile: AuthProfile; profileAvailable: boolean }> {
   const response = await fetch(`${apiBaseUrl}/api/auth/wallet/evm-verify`, {
@@ -924,6 +944,28 @@ export async function saveAuthProfile(token: string, username: string): Promise<
   })
   const payload = await readApiResponse<{ profile?: AuthProfile; error?: string }>(response, 'Could not save your profile.')
   if (!response.ok || !payload.profile) throw new Error(payload.error || 'Could not save your profile.')
+  return payload.profile
+}
+
+export async function uploadAuthProfileAvatar(token: string, avatarDataUrl: string): Promise<AuthProfile> {
+  const image = await (await fetch(avatarDataUrl)).blob()
+  const response = await fetch(`${apiBaseUrl}/api/auth/profile/avatar`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' },
+    body: image,
+  })
+  const payload = await readApiResponse<{ profile?: AuthProfile; error?: string }>(response, 'Could not upload your profile picture.')
+  if (!response.ok || !payload.profile) throw new Error(payload.error || 'Could not upload your profile picture.')
+  return payload.profile
+}
+
+export async function deleteAuthProfileAvatar(token: string): Promise<AuthProfile> {
+  const response = await fetch(`${apiBaseUrl}/api/auth/profile/avatar`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const payload = await readApiResponse<{ profile?: AuthProfile; error?: string }>(response, 'Could not remove your profile picture.')
+  if (!response.ok || !payload.profile) throw new Error(payload.error || 'Could not remove your profile picture.')
   return payload.profile
 }
 

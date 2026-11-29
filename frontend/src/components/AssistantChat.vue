@@ -2,7 +2,8 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ImagePlus, Link2, MessageCircle, Send, ShieldCheck, Sparkles, X } from '@lucide/vue'
 import { Capacitor } from '@capacitor/core'
-import { communityChatAttachmentUrl, deleteCommunityChatMessage, editCommunityChatMessage, fetchCommunityChatMessages, sendCommunityChatMessage, uploadCommunityChatImage, type AdminChatMessage } from '../lib/api'
+import { communityChatAttachmentUrl, deleteCommunityChatMessage, editCommunityChatMessage, fetchCommunityChatMessages, publicProfileAvatarUrl, sendCommunityChatMessage, uploadCommunityChatImage, type AdminChatMessage } from '../lib/api'
+import { makeProfileAvatar } from '../lib/profileAvatar'
 
 const props = defineProps<{ authToken: string }>()
 const isNativeApp = Capacitor.isNativePlatform()
@@ -286,7 +287,14 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="loading && !messages.length" class="room-status">Loading messages...</p>
         <article v-for="entry in messages" :key="entry.id" class="community-message" :class="{ 'message-own': messageIsOwn(entry) }">
-          <div class="message-avatar">{{ entry.senderName.slice(0, 1).toUpperCase() }}</div>
+          <img
+            class="message-avatar"
+            :src="entry.senderHasAvatar && entry.senderUsername
+              ? publicProfileAvatarUrl(entry.senderUsername, entry.senderAvatarVersion)
+              : makeProfileAvatar(entry.senderAvatarSeed || 0)"
+            alt=""
+            aria-hidden="true"
+          />
           <div class="message-body">
             <div class="message-meta">
               <strong>{{ messageIsOwn(entry) ? 'You' : entry.senderName }}</strong>
@@ -356,7 +364,7 @@ onBeforeUnmount(() => {
 .room-introduction p, .room-status { margin: 4px 0 0; color: #91aaa9; font-size: 11px; }
 .community-message { display: flex; align-items: flex-start; gap: 9px; max-width: 88%; }
 .community-message.message-own { align-self: flex-end; flex-direction: row-reverse; }
-.message-avatar { display: grid; flex: 0 0 30px; height: 30px; place-items: center; align-self: flex-end; margin-bottom: 2px; border-radius: 50%; background: #173b3b; color: #8fffc3; font-size: 12px; font-weight: 800; }
+.message-avatar { display: grid; flex: 0 0 30px; height: 30px; place-items: center; align-self: flex-end; margin-bottom: 2px; border: 1px solid rgba(143,255,195,.28); border-radius: 50%; background: #173b3b; object-fit: cover; }
 .message-body { min-width: 0; flex: 1; }
 .message-meta { display: flex; align-items: center; gap: 7px; min-height: 18px; }
 .message-meta strong { font-size: 11px; }

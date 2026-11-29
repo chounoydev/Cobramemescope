@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { pool, query } from '../db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { claimDailyLogin, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
+import { ensureUserProfileAvatarColumn } from '../services/userProfileAvatars.js'
 
 const router = Router()
 
@@ -54,6 +55,7 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
     : 'points DESC, invited_count DESC, identity_key'
   try {
     await ensureRewardsTables()
+    await ensureUserProfileAvatarColumn()
     const result = await query(
       `WITH point_balances AS (
          SELECT identity_key, SUM(amount)::BIGINT AS points
@@ -71,6 +73,9 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
        scored AS (
          SELECT balances.identity_key,
                 COALESCE(NULLIF(BTRIM(profiles.username), ''), 'SHIBA MEMBER') AS username,
+                profiles.avatar_seed,
+                (profiles.avatar_data IS NOT NULL AND NULLIF(BTRIM(profiles.username), '') IS NOT NULL) AS has_avatar,
+                profiles.updated_at AS avatar_version,
                 balances.points,
                 COALESCE(referral_counts.invited_count, 0)::INTEGER AS invited_count
          FROM point_balances AS balances
@@ -80,6 +85,9 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
        leaderboard AS (
          SELECT ROW_NUMBER() OVER (ORDER BY ${orderBy})::INTEGER AS rank,
                 username,
+                avatar_seed,
+                has_avatar,
+                avatar_version,
                 points,
                 invited_count
          FROM scored
@@ -96,6 +104,9 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
       leaders: result.rows.map((row) => ({
         rank: Number(row.rank),
         username: row.username,
+        avatarSeed: Number(row.avatar_seed || 0),
+        hasAvatar: Boolean(row.has_avatar),
+        avatarVersion: row.avatar_version ? new Date(row.avatar_version).toISOString() : null,
         points: Number(row.points),
         invitedCount: Number(row.invited_count),
       })),

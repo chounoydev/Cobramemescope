@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import express, { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { rateLimit } from 'express-rate-limit'
@@ -8,8 +8,11 @@ import { createEvmWalletChallenge, createWalletChallenge, verifyEvmWalletChallen
 import { isAllowedFrontendOrigin } from '../utils/frontendOrigins.js'
 import { requireAuth, requireAuthAllowPendingDeletion, requireEmailAuth } from '../middleware/auth.js'
 import { awardCobraPoints, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
+import { ensureUserProfileAvatarColumn } from '../services/userProfileAvatars.js'
+import { hasValidChatAttachment } from '../utils/chatAttachments.js'
 
 const router = Router()
+const profileAvatarUpload = express.raw({ type: 'image/jpeg', limit: '128kb' })
 
 function requireJwtSecret(_request, response, next) {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
@@ -70,6 +73,7 @@ async function ensureProfileTable() {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `)
+      await ensureUserProfileAvatarColumn()
       await query('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS tracked_wallet_address TEXT')
       await query('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS deletion_scheduled_at TIMESTAMPTZ')
       await query('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ')
@@ -130,7 +134,9 @@ async function ensureUserProfile(identityKey, email = null, inviterIdentity = nu
      ON CONFLICT (identity_key) DO UPDATE
      SET email = COALESCE(user_profiles.email, EXCLUDED.email),
          invite_code = COALESCE(user_profiles.invite_code, EXCLUDED.invite_code)
-     RETURNING identity_key, email, username, avatar_seed, tracked_wallet_address, created_at, deletion_scheduled_at, banned_at, ban_reason, invite_code, referred_by_identity_key`,
+     RETURNING identity_key, email, username, avatar_seed, tracked_wallet_address, created_at, updated_at,
+               deletion_scheduled_at, banned_at, ban_reason, invite_code, referred_by_identity_key,
+               avatar_data IS NOT NULL AS has_avatar`,
     [identityKey, email, createInviteCode(), inviterIdentity],
   )
   if (!existing.rowCount && inviterIdentity) {
@@ -144,6 +150,8 @@ function identityProfile(profile) {
   return {
     username: profile.username,
     avatarSeed: profile.avatar_seed,
+    hasAvatar: Boolean(profile.has_avatar),
+    avatarVersion: profile.updated_at ? new Date(profile.updated_at).toISOString() : null,
     trackedWalletAddress: profile.tracked_wallet_address || null,
     deletionScheduledAt: profile.deletion_scheduled_at || null,
   }
@@ -202,9 +210,10 @@ router.post('/register', requireJwtSecret, authLimiter, async (request, response
        new_profile AS (
          INSERT INTO user_profiles (identity_key, email, username, invite_code, referred_by_identity_key)
          SELECT id::TEXT, email, $3, $4, $5 FROM new_user
-         RETURNING username, avatar_seed
+         RETURNING username, avatar_seed, updated_at, avatar_data IS NOT NULL AS has_avatar
        )
-       SELECT new_user.id, new_user.email, new_profile.username, new_profile.avatar_seed
+       SELECT new_user.id, new_user.email, new_profile.username, new_profile.avatar_seed,
+              new_profile.updated_at, new_profile.has_avatar
        FROM new_user CROSS JOIN new_profile`,
       [email, passwordHash, username, inviteCodeForUser, inviterIdentity],
     )
@@ -342,6 +351,70 @@ router.post('/wallet/evm-verify', requireJwtSecret, authLimiter, async (request,
   response.json({ token, walletAddress: address, ...publicResult })
 })
 
+router.get('/public-profiles/:username/avatar', async (request, response, next) => {
+  const username = String(request.params.username || '')
+  if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return response.status(404).end()
+  try {
+    await ensureProfileTable()
+    const result = await query(
+      `SELECT avatar_data
+       FROM user_profiles
+       WHERE LOWER(username) = LOWER($1) AND avatar_data IS NOT NULL`,
+      [username],
+    )
+    if (!result.rows[0]) return response.status(404).end()
+    response.set({
+      'Cache-Control': 'public, max-age=300',
+      'Content-Type': 'image/jpeg',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    response.send(result.rows[0].avatar_data)
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.put('/profile/avatar', requireAuth, profileAvatarUpload, async (request, response, next) => {
+  const image = request.body
+  if (!hasValidChatAttachment('image/jpeg', image) || image.length > 128 * 1024) {
+    return response.status(400).json({ error: 'Upload a valid JPEG profile picture smaller than 128 KB.' })
+  }
+  try {
+    await ensureUserProfile(request.user.id, request.user.email || null)
+    const result = await query(
+      `UPDATE user_profiles
+       SET avatar_data = $2, updated_at = NOW()
+       WHERE identity_key = $1
+       RETURNING username, avatar_seed, tracked_wallet_address, updated_at,
+                 avatar_data IS NOT NULL AS has_avatar`,
+      [request.user.id, image],
+    )
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ profile: identityProfile(result.rows[0]) })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.delete('/profile/avatar', requireAuth, async (request, response, next) => {
+  try {
+    await ensureUserProfile(request.user.id, request.user.email || null)
+    const result = await query(
+      `UPDATE user_profiles
+       SET avatar_data = NULL, updated_at = NOW()
+       WHERE identity_key = $1
+       RETURNING username, avatar_seed, tracked_wallet_address, updated_at,
+                 avatar_data IS NOT NULL AS has_avatar`,
+      [request.user.id],
+    )
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ profile: identityProfile(result.rows[0]) })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.get('/profile', requireAuthAllowPendingDeletion, async (request, response, next) => {
   try {
     const profile = await ensureUserProfile(request.user.id, request.user.email || null)
@@ -388,7 +461,8 @@ router.put('/profile', requireAuth, async (request, response, next) => {
       `UPDATE user_profiles
        SET username = $2, updated_at = NOW()
        WHERE identity_key = $1
-       RETURNING username, avatar_seed, tracked_wallet_address`,
+       RETURNING username, avatar_seed, tracked_wallet_address, updated_at,
+                 avatar_data IS NOT NULL AS has_avatar`,
       [request.user.id, username],
     )
     response.json({ profile: identityProfile(result.rows[0]) })

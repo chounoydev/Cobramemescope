@@ -11,6 +11,8 @@ import {
   fetchAuthProfile,
   fetchReferralStats,
   fetchWalletBalance,
+  publicProfileAvatarUrl,
+  uploadAuthProfileAvatar,
   loginWithEmail,
   recordWalletConnection,
   registerWithEmail,
@@ -20,12 +22,14 @@ import {
   saveAuthProfile,
   deleteAuthAccount,
   cancelAuthAccountDeletion,
+  deleteAuthProfileAvatar,
   removeTrackedWalletLink,
   verifyEvmWalletLogin,
   verifyWalletLogin,
   verifyTrackedWalletLink,
   type AuthProfile,
 } from '../lib/api'
+import { makeProfileAvatar } from '../lib/profileAvatar'
 import {
   currencyRateDate,
   currencyRateError,
@@ -126,6 +130,9 @@ const balanceMessage = ref('')
 const sessionToken = ref('')
 const profileStorageAvailable = ref(true)
 const profileAvatarData = ref('')
+const profileAvatarVersion = ref<string | null>(null)
+const profileHasServerAvatar = ref(false)
+const profileAvatarSaving = ref(false)
 const username = ref('')
 const usernameDraft = ref('')
 const trackedWalletAddress = ref('')
@@ -313,23 +320,10 @@ const primaryWallets = computed(() => ['solana:Phantom', 'evm:Coinbase Wallet'].
 const additionalWallets = computed(() => walletOptions.value.filter((wallet) => !primaryWallets.value.some((primary) => primary.key === wallet.key)))
 const detectedWalletOptions = computed(() => walletOptions.value.filter((wallet) => Boolean(wallet.provider)))
 const shortenedAddress = computed(() => address.value ? `${address.value.slice(0, 6)}...${address.value.slice(-4)}` : '')
-const avatarDataUrl = computed(() => profileAvatarData.value || makeAvatar(avatarSeed.value))
-
-function makeAvatar(seed: number) {
-  let state = seed >>> 0
-  const next = () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x1_0000_0000
-  }
-  const palettes: ReadonlyArray<readonly [string, string, string]> = [['#d9f47b', '#405a35', '#f6f6ed'], ['#b9d9ff', '#345477', '#fff9ea'], ['#f4c2a3', '#754738', '#f7ead8'], ['#d2c1fa', '#54427d', '#fcf8ea']]
-  const palette = palettes[Math.floor(next() * palettes.length)] ?? ['#d9f47b', '#405a35', '#f6f6ed']
-  const x = Math.floor(8 + next() * 32)
-  const y = Math.floor(8 + next() * 32)
-  const radius = Math.floor(7 + next() * 9)
-  const rotate = Math.floor(next() * 90)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="24" fill="${palette[0]}"/><circle cx="${x}" cy="${y}" r="${radius}" fill="${palette[1]}"/><path d="M5 38 Q24 ${Math.floor(13 + next() * 25)} 43 10 L48 48H0Z" fill="${palette[2]}" transform="rotate(${rotate} 24 24)"/></svg>`
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`
-}
+const avatarDataUrl = computed(() => profileAvatarData.value
+  || (profileHasServerAvatar.value && username.value
+    ? publicProfileAvatarUrl(username.value, profileAvatarVersion.value)
+    : makeProfileAvatar(avatarSeed.value)))
 
 function evmWalletName(provider: EvmProvider, index: number, hint = '') {
   const normalizedHint = hint.toLowerCase()
@@ -432,13 +426,55 @@ async function selectProfilePicture(event: Event) {
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Your browser could not process this image.')
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    profileAvatarData.value = canvas.toDataURL('image/jpeg', 0.82)
+    profileAvatarData.value = canvas.toDataURL('image/jpeg', 0.76)
+    if (address.value) saveLocalWalletProfile(address.value, username.value, profileAvatarData.value)
+    const token = sessionToken.value
+    if (token && profileStorageAvailable.value) {
+      profileAvatarSaving.value = true
+      try {
+        const profile = await uploadAuthProfileAvatar(token, profileAvatarData.value)
+        if (sessionToken.value === token) {
+          profileHasServerAvatar.value = Boolean(profile.hasAvatar)
+          profileAvatarVersion.value = profile.avatarVersion || null
+          if (username.value) profileAvatarData.value = ''
+          if (address.value) saveLocalWalletProfile(address.value, username.value, profileAvatarData.value)
+        }
+      } catch (error) {
+        if (sessionToken.value === token) errorMessage.value = readableError(error)
+      } finally {
+        if (sessionToken.value === token) profileAvatarSaving.value = false
+      }
+    }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : 'Could not load this image.'
   } finally {
     URL.revokeObjectURL(objectUrl)
     input.value = ''
   }
+}
+
+async function useGeneratedAvatar() {
+  const previousAvatar = profileAvatarData.value
+  const token = sessionToken.value
+  if (token && profileHasServerAvatar.value) {
+    profileAvatarSaving.value = true
+    try {
+      const profile = await deleteAuthProfileAvatar(token)
+      if (sessionToken.value !== token) return
+      profileHasServerAvatar.value = Boolean(profile.hasAvatar)
+      profileAvatarVersion.value = profile.avatarVersion || null
+      profileAvatarData.value = ''
+      if (address.value) saveLocalWalletProfile(address.value, username.value, '')
+    } catch (error) {
+      if (sessionToken.value === token) errorMessage.value = readableError(error)
+    } finally {
+      if (sessionToken.value === token) profileAvatarSaving.value = false
+    }
+    return
+  }
+  profileAvatarData.value = ''
+  if (address.value) saveLocalWalletProfile(address.value, username.value, '')
+  if (!previousAvatar) errorMessage.value = ''
 }
 
 function detachListeners() {
@@ -458,6 +494,9 @@ function clearConnection() {
   removeWalletSessionValue(walletSessionAddressKey)
   removeWalletSessionValue(walletSessionMetadataKey)
   profileAvatarData.value = ''
+  profileAvatarVersion.value = null
+  profileHasServerAvatar.value = false
+  profileAvatarSaving.value = false
   address.value = ''
   network.value = ''
   walletName.value = ''
@@ -561,6 +600,8 @@ async function restoreWalletSession() {
   avatarSeed.value = metadata.avatarSeed || 0
   const localProfile = readLocalWalletProfile(savedAddress)
   profileAvatarData.value = localProfile?.avatarDataUrl || ''
+  profileHasServerAvatar.value = false
+  profileAvatarVersion.value = null
   username.value = localProfile?.username || ''
   if (metadata.profileAvailable === false) {
     profileStorageAvailable.value = false
@@ -581,6 +622,9 @@ async function restoreWalletSession() {
     const profile = await fetchAuthProfile(token)
     username.value = profile.username || localProfile?.username || ''
     avatarSeed.value = profile.avatarSeed
+    profileHasServerAvatar.value = Boolean(profile.hasAvatar)
+    profileAvatarVersion.value = profile.avatarVersion || null
+    if (profileHasServerAvatar.value) profileAvatarData.value = ''
     trackedWalletAddress.value = profile.trackedWalletAddress || ''
     deletionScheduledAt.value = profile.deletionScheduledAt || null
     if (deletionScheduledAt.value) {
@@ -634,7 +678,9 @@ async function completeSignIn(session: PendingSession) {
   deletionScheduledAt.value = session.profile.deletionScheduledAt || null
   profileStorageAvailable.value = session.profileAvailable !== false
   const localProfile = readLocalWalletProfile(session.address)
-  profileAvatarData.value = localProfile?.avatarDataUrl || ''
+  profileHasServerAvatar.value = Boolean(session.profile.hasAvatar)
+  profileAvatarVersion.value = session.profile.avatarVersion || null
+  profileAvatarData.value = profileHasServerAvatar.value ? '' : localProfile?.avatarDataUrl || ''
   username.value = session.profile.username || localProfile?.username || ''
   trackedWalletAddress.value = session.profile.trackedWalletAddress || ''
   writeWalletSessionValue(walletSessionTokenKey, session.token)
@@ -667,6 +713,8 @@ function publishSession(sessionAddress: string, token: string, method: string, p
   deletionScheduledAt.value = null
   username.value = profile.username || ''
   avatarSeed.value = profile.avatarSeed
+  profileHasServerAvatar.value = Boolean(profile.hasAvatar)
+  profileAvatarVersion.value = profile.avatarVersion || null
   trackedWalletAddress.value = profile.trackedWalletAddress || ''
   profileSetup.value = false
   dialogOpen.value = false
@@ -696,6 +744,12 @@ async function finishProfileSetup() {
     } else {
       profile = await saveAuthProfile(pendingSession.value.token, chosenUsername)
     }
+    if (profileStorageAvailable.value && profileAvatarData.value && !profile.hasAvatar) {
+      profile = await uploadAuthProfileAvatar(pendingSession.value.token, profileAvatarData.value)
+    }
+    profileHasServerAvatar.value = Boolean(profile.hasAvatar)
+    profileAvatarVersion.value = profile.avatarVersion || null
+    if (profileHasServerAvatar.value) profileAvatarData.value = ''
     saveLocalWalletProfile(pendingSession.value.address, chosenUsername, profileAvatarData.value)
     publishSession(pendingSession.value.address, pendingSession.value.token, pendingSession.value.authType, profile)
     pendingSession.value = null
@@ -1386,16 +1440,22 @@ onBeforeUnmount(() => {
         <p class="profile-dialog-description">Choose the name and picture people will see across SHIBA RUG CHECKER.</p>
         <div class="profile-preview">
           <img :src="avatarDataUrl" alt="Profile picture preview" />
-          <span><strong>Your profile picture</strong><small>Keep your generated avatar or upload your own.</small></span>
+          <span>
+            <strong>Your profile picture</strong>
+            <small v-if="profileStorageAvailable">Shown with your name in community chat and leaderboard.</small>
+            <small v-else>Profile storage is unavailable; this picture stays on this device.</small>
+          </span>
         </div>
         <form class="profile-form" @submit.prevent="finishProfileSetup">
           <label for="profile-username">USERNAME</label>
           <input id="profile-username" v-model="usernameDraft" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" placeholder="Choose a username" required />
           <small>3–24 letters, numbers, or underscores. Usernames are public.</small>
           <label for="profile-picture">PROFILE PICTURE</label>
-          <input id="profile-picture" type="file" accept="image/jpeg,image/png,image/webp" @change="selectProfilePicture" />
-          <small>Your picture is resized and saved only in this browser. JPG, PNG, or WebP; up to 5 MB.</small>
-          <button class="profile-submit" type="submit" :disabled="profileSaving || usernameDraft.trim().length < 3">{{ profileSaving ? 'Saving profile…' : username ? 'Save profile' : 'Continue' }}</button>
+          <input id="profile-picture" type="file" accept="image/jpeg,image/png,image/webp" :disabled="profileAvatarSaving" @change="selectProfilePicture" />
+          <small v-if="profileStorageAvailable">Your picture is resized and saved to your account. JPG, PNG, or WebP; up to 5 MB.</small>
+          <small v-else>Profile storage is unavailable. JPG, PNG, or WebP; up to 5 MB.</small>
+          <button v-if="profileAvatarData || profileHasServerAvatar" type="button" class="secondary-action" :disabled="profileAvatarSaving" @click="useGeneratedAvatar">{{ profileAvatarSaving ? 'Updating picture…' : 'Use generated avatar' }}</button>
+          <button class="profile-submit" type="submit" :disabled="profileSaving || profileAvatarSaving || usernameDraft.trim().length < 3">{{ profileSaving ? 'Saving profile…' : username ? 'Save profile' : 'Continue' }}</button>
         </form>
       </template>
 

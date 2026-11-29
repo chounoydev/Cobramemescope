@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   email TEXT,
   username TEXT,
   avatar_seed INTEGER NOT NULL DEFAULT floor(random() * 2147483647)::INTEGER,
+  avatar_data BYTEA,
   tracked_wallet_address TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -41,6 +42,9 @@ ALTER TABLE user_profiles
 
 ALTER TABLE user_profiles
   ADD COLUMN IF NOT EXISTS tracked_wallet_address TEXT;
+
+ALTER TABLE user_profiles
+  ADD COLUMN IF NOT EXISTS avatar_data BYTEA;
 
 CREATE INDEX IF NOT EXISTS user_profiles_deletion_scheduled_at_idx
   ON user_profiles (deletion_scheduled_at)

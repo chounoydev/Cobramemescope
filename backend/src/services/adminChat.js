@@ -1,6 +1,7 @@
 import { query } from '../db.js'
 import { ADMIN_WALLET_ADDRESS } from '../middleware/auth.js'
 import { ensureContentTables } from './landingContent.js'
+import { ensureUserProfileAvatarColumn } from './userProfileAvatars.js'
 import bs58 from 'bs58'
 
 let tablesReady
@@ -35,6 +36,7 @@ export async function ensureAdminChatTables() {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `)
+      await ensureUserProfileAvatarColumn()
     })().catch((error) => {
       tablesReady = undefined
       throw error
@@ -49,6 +51,10 @@ function mapMessage(row) {
     senderIdentityKey: String(row.sender_identity_key || ''),
     senderWalletAddress: row.sender_wallet_address,
     senderName: row.username || `${row.sender_wallet_address.slice(0, 5)}…${row.sender_wallet_address.slice(-5)}`,
+    senderUsername: row.username || null,
+    senderAvatarSeed: Number(row.avatar_seed || 0),
+    senderHasAvatar: Boolean(row.has_avatar),
+    senderAvatarVersion: row.avatar_version ? new Date(row.avatar_version).toISOString() : null,
     senderRole: row.sender_wallet_address === ADMIN_WALLET_ADDRESS || row.is_staff ? 'admin' : 'member',
     message: row.message,
     attachmentName: row.attachment_name,
@@ -86,6 +92,9 @@ export async function listAdminChatMessages() {
             messages.sender_identity_key,
             (messages.sender_wallet_address = '${ADMIN_WALLET_ADDRESS}' OR staff.wallet_address IS NOT NULL) AS is_staff,
             profiles.username,
+            profiles.avatar_seed,
+            (profiles.avatar_data IS NOT NULL) AS has_avatar,
+            profiles.updated_at AS avatar_version,
             messages.message,
             messages.attachment_name,
             messages.attachment_content_type,
@@ -115,7 +124,12 @@ export async function listAdminChatMessages() {
 
 export async function createAdminChatMessage({ identityKey, walletAddress, message, attachment = null }) {
   await ensureAdminChatTables()
-  const profile = await query('SELECT username FROM user_profiles WHERE identity_key = $1', [identityKey])
+  const profile = await query(
+    `SELECT username, avatar_seed, (avatar_data IS NOT NULL) AS has_avatar, updated_at AS avatar_version
+     FROM user_profiles
+     WHERE identity_key = $1`,
+    [identityKey],
+  )
   const result = await query(
     `INSERT INTO admin_chat_messages (
        sender_identity_key, sender_wallet_address, message, attachment_name, attachment_content_type, attachment_data
@@ -137,7 +151,7 @@ export async function createAdminChatMessage({ identityKey, walletAddress, messa
       [mintAddress, identityKey],
     )
   }
-  return mapMessage({ ...result.rows[0], username: profile.rows[0]?.username })
+  return mapMessage({ ...result.rows[0], ...profile.rows[0] })
 }
 
 export async function getAdminChatAttachment(id) {
