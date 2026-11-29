@@ -6,6 +6,7 @@ import {
   fetchCobraTasks,
   fetchDailyLoginReward,
   fetchReferralStats,
+  fetchSrcConversion,
   type CobraTask,
   type DailyLoginReward,
 } from '../lib/api'
@@ -17,6 +18,7 @@ const loading = ref(false)
 const error = ref('')
 const tasks = ref<CobraTask[]>([])
 const totalPoints = ref(0)
+const srcBalance = ref(0)
 const referralCode = ref('')
 const invitedCount = ref(0)
 const referralLoading = ref(false)
@@ -52,13 +54,15 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [taskData, dailyData] = await Promise.all([
+    const [taskData, dailyData, srcData] = await Promise.all([
       fetchCobraTasks(props.token),
       fetchDailyLoginReward(props.token),
+      fetchSrcConversion(props.token),
     ])
     tasks.value = taskData.tasks
     totalPoints.value = Math.max(taskData.totalPoints, dailyData.totalPoints)
     daily.value = dailyData
+    srcBalance.value = srcData.srcBalance
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not load the Task Center.'
   } finally {
@@ -170,12 +174,11 @@ watch(() => props.token, load)
         <p>Build your streak, invite friends, and take part in community missions.</p>
       </div>
       <div class="task-balances">
-        <div class="task-balance task-token-balance" role="status" aria-label="Rug Checker Inu balance is 0 coins. The token is not launched.">
+        <div class="task-balance task-token-balance" role="status" :aria-label="`${srcBalance.toLocaleString()} $SRC coins`">
           <img src="/rug-checker-inu-coin.png" alt="" />
           <div>
-            <span>RUG CHECKER INU</span>
-            <strong>0 <small>COINS</small></strong>
-            <em>NOT LAUNCHED</em>
+            <span>$SRC</span>
+            <strong>{{ srcBalance.toLocaleString() }} <small>COINS</small></strong>
           </div>
         </div>
         <div class="task-balance task-points-balance" role="status" :aria-label="`${totalPoints.toLocaleString()} SHIBA RUG CHECKER points`">

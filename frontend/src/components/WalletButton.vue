@@ -10,6 +10,8 @@ import {
   checkUsernameAvailability,
   fetchAuthProfile,
   fetchReferralStats,
+  fetchSrcConversion,
+  fetchSrcWithdrawalStatus,
   fetchWalletBalance,
   publicProfileAvatarUrl,
   uploadAuthProfileAvatar,
@@ -28,6 +30,8 @@ import {
   verifyWalletLogin,
   verifyTrackedWalletLink,
   type AuthProfile,
+  type SrcWithdrawal,
+  withdrawSrcTokens,
 } from '../lib/api'
 import { makeProfileAvatar } from '../lib/profileAvatar'
 import {
@@ -128,6 +132,18 @@ const balanceLoading = ref(false)
 const solBalance = ref<number | null>(null)
 const balanceMessage = ref('')
 const sessionToken = ref('')
+const srcBalance = ref(0)
+const srcBalanceError = ref('')
+const srcWithdrawalEnabled = ref(false)
+const srcWithdrawalNetwork = ref('devnet')
+const srcWithdrawalMessage = ref('SRC withdrawals are coming soon.')
+const srcWithdrawalAmount = ref(1)
+const srcWithdrawalDestination = ref('')
+const srcWithdrawalRequestId = ref('')
+const srcWithdrawalSignature = ref('')
+const srcWithdrawalNotice = ref('')
+const srcWithdrawalError = ref('')
+const srcWithdrawing = ref(false)
 const profileStorageAvailable = ref(true)
 const profileAvatarData = ref('')
 const profileAvatarVersion = ref<string | null>(null)
@@ -165,6 +181,96 @@ let usernameAvailabilityRequest = 0
 let previousBodyOverflow: string | null = null
 let previousDocumentOverflow: string | null = null
 let androidBackButtonListener: PluginListenerHandle | null = null
+
+async function refreshSrcBalance() {
+  if (!sessionToken.value) {
+    srcBalance.value = 0
+    srcBalanceError.value = ''
+    srcWithdrawalEnabled.value = false
+    return
+  }
+  try {
+    const data = await fetchSrcConversion(sessionToken.value)
+    srcBalance.value = data.srcBalance
+    srcBalanceError.value = ''
+    srcWithdrawalEnabled.value = data.withdrawalEnabled
+    srcWithdrawalNetwork.value = data.withdrawalNetwork
+    srcWithdrawalMessage.value = data.withdrawalMessage
+  } catch (cause) {
+    srcBalanceError.value = cause instanceof Error ? cause.message : 'Could not load the $SRC balance.'
+  }
+}
+
+watch([address, trackedWalletAddress, walletType], () => {
+  if (!srcWithdrawalDestination.value) {
+    srcWithdrawalDestination.value = walletType.value === 'solana' ? address.value : trackedWalletAddress.value
+  }
+})
+
+function applySrcWithdrawalResult(result: SrcWithdrawal) {
+  srcBalance.value = result.srcBalance
+  srcWithdrawalSignature.value = result.signature || ''
+  srcWithdrawalNotice.value = result.message
+  if (result.status === 'confirmed') {
+    srcWithdrawalRequestId.value = ''
+    window.dispatchEvent(new Event('cobra:src-withdrawal-completed'))
+    window.dispatchEvent(new Event('cobra:points-updated'))
+  }
+}
+
+async function submitSrcWithdrawal() {
+  const token = sessionToken.value
+  const amount = Number(srcWithdrawalAmount.value)
+  srcWithdrawalError.value = ''
+  srcWithdrawalNotice.value = ''
+  srcWithdrawalSignature.value = ''
+  if (!token || !srcWithdrawalEnabled.value) return
+  if (!Number.isSafeInteger(amount) || amount < 1) {
+    srcWithdrawalError.value = 'Enter a whole $SRC amount of at least 1.'
+    return
+  }
+  if (amount > srcBalance.value) {
+    srcWithdrawalError.value = `Your available balance is ${srcBalance.value.toLocaleString()} $SRC.`
+    return
+  }
+  if (!srcWithdrawalDestination.value.trim()) {
+    srcWithdrawalError.value = 'Enter the Solana wallet address that should receive your SRC.'
+    return
+  }
+  if (!window.confirm(`Withdraw ${amount.toLocaleString()} $SRC to ${srcWithdrawalDestination.value.trim()} on ${srcWithdrawalNetwork.value}? This transfer cannot be reversed.`)) return
+  if (!srcWithdrawalRequestId.value) srcWithdrawalRequestId.value = crypto.randomUUID()
+  srcWithdrawing.value = true
+  try {
+    const result = await withdrawSrcTokens(
+      token,
+      amount,
+      srcWithdrawalDestination.value.trim(),
+      srcWithdrawalRequestId.value,
+    )
+    if (sessionToken.value !== token) return
+    applySrcWithdrawalResult(result)
+  } catch (cause) {
+    srcWithdrawalError.value = cause instanceof Error ? cause.message : 'Could not withdraw $SRC.'
+  } finally {
+    srcWithdrawing.value = false
+  }
+}
+
+async function checkSrcWithdrawal() {
+  const token = sessionToken.value
+  if (!token || !srcWithdrawalRequestId.value || srcWithdrawing.value) return
+  srcWithdrawing.value = true
+  srcWithdrawalError.value = ''
+  try {
+    const result = await fetchSrcWithdrawalStatus(token, srcWithdrawalRequestId.value)
+    if (sessionToken.value !== token) return
+    applySrcWithdrawalResult(result)
+  } catch (cause) {
+    srcWithdrawalError.value = cause instanceof Error ? cause.message : 'Could not check the withdrawal status.'
+  } finally {
+    srcWithdrawing.value = false
+  }
+}
 
 function handleWalletDialogKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') dialogOpen.value = false
@@ -503,6 +609,14 @@ function clearConnection() {
   walletType.value = ''
   authType.value = ''
   sessionToken.value = ''
+  srcBalance.value = 0
+  srcBalanceError.value = ''
+  srcWithdrawalEnabled.value = false
+  srcWithdrawalDestination.value = ''
+  srcWithdrawalRequestId.value = ''
+  srcWithdrawalSignature.value = ''
+  srcWithdrawalNotice.value = ''
+  srcWithdrawalError.value = ''
   deletionScheduledAt.value = null
   profileStorageAvailable.value = true
   username.value = ''
@@ -597,6 +711,7 @@ async function restoreWalletSession() {
   network.value = metadata.network || 'Solana'
   authType.value = metadata.authType || 'wallet'
   sessionToken.value = token
+  void refreshSrcBalance()
   avatarSeed.value = metadata.avatarSeed || 0
   const localProfile = readLocalWalletProfile(savedAddress)
   profileAvatarData.value = localProfile?.avatarDataUrl || ''
@@ -674,6 +789,7 @@ async function completeSignIn(session: PendingSession) {
   network.value = session.network
   authType.value = session.authType
   sessionToken.value = session.token
+  void refreshSrcBalance()
   avatarSeed.value = session.profile.avatarSeed
   deletionScheduledAt.value = session.profile.deletionScheduledAt || null
   profileStorageAvailable.value = session.profileAvailable !== false
@@ -1327,6 +1443,8 @@ let accountStatusTimer: number | undefined
 onMounted(() => {
   readReferralCode()
   window.addEventListener(openLoginEventName, handleOpenLoginRequest)
+  window.addEventListener('cobra:points-updated', refreshSrcBalance)
+  void refreshSrcBalance()
   recentWalletKeys.value = readRecentWallets()
   void refreshCurrencyRates().catch((error) => console.error('Currency exchange rate refresh failed:', error))
   const callbackUrl = new URL(window.location.href)
@@ -1357,6 +1475,7 @@ onBeforeUnmount(() => {
   if (previousBodyOverflow !== null) document.body.style.overflow = previousBodyOverflow
   if (previousDocumentOverflow !== null) document.documentElement.style.overflow = previousDocumentOverflow
   window.removeEventListener(openLoginEventName, handleOpenLoginRequest)
+  window.removeEventListener('cobra:points-updated', refreshSrcBalance)
   window.removeEventListener('eip6963:announceProvider', handleAnnouncedEvmWallet)
   window.removeEventListener('ethereum#initialized', requestInjectedWallets)
   detachListeners()
@@ -1465,10 +1584,29 @@ onBeforeUnmount(() => {
           <div class="connected-details"><strong>{{ username || walletName }}</strong><span>{{ walletName }} · {{ network }}</span></div>
           <span class="address-short">{{ walletType ? shortenedAddress : '' }}</span>
         </div>
-        <div class="profile-coin-balance" role="status" aria-label="Rug Checker Inu balance is 0 coins. The token is not launched.">
+        <div class="profile-coin-balance" role="status" :aria-label="`${srcBalance.toLocaleString()} $SRC coins`">
           <img src="/rug-checker-inu-coin.png" alt="" />
-          <div><span>RUG CHECKER INU</span><strong>0 <small>COINS</small></strong><em>NOT LAUNCHED</em></div>
+          <div>
+            <span>$SRC AVAILABLE</span>
+            <strong>{{ srcBalance.toLocaleString() }} <small>COINS</small></strong>
+            <em v-if="!srcWithdrawalEnabled">{{ srcWithdrawalMessage || 'WITHDRAWAL IS COMING SOON' }}</em>
+          </div>
         </div>
+        <p v-if="srcBalanceError" class="src-withdrawal-error" role="alert">{{ srcBalanceError }}</p>
+        <form v-if="srcWithdrawalEnabled" class="src-withdrawal-form" @submit.prevent="submitSrcWithdrawal">
+          <label for="src-withdrawal-destination">SOLANA / PHANTOM DESTINATION</label>
+          <input id="src-withdrawal-destination" v-model="srcWithdrawalDestination" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your Solana wallet address" required />
+          <div class="src-withdrawal-amount-row">
+            <input v-model.number="srcWithdrawalAmount" type="number" min="1" :max="srcBalance" step="1" aria-label="Amount of SRC to withdraw" required />
+            <span>$SRC</span>
+            <button type="submit" :disabled="srcWithdrawing || srcBalance < 1">{{ srcWithdrawing ? 'PROCESSING…' : 'WITHDRAW' }}</button>
+          </div>
+          <small>Network: {{ srcWithdrawalNetwork }}. Confirmed transfers appear in the destination wallet.</small>
+          <button v-if="srcWithdrawalRequestId" type="button" class="src-withdrawal-check" :disabled="srcWithdrawing" @click="checkSrcWithdrawal">{{ srcWithdrawing ? 'CHECKING…' : 'CHECK WITHDRAWAL STATUS' }}</button>
+          <p v-if="srcWithdrawalNotice" class="src-withdrawal-success" role="status">{{ srcWithdrawalNotice }}</p>
+          <p v-if="srcWithdrawalSignature" class="src-withdrawal-success"><a :href="`https://explorer.solana.com/tx/${srcWithdrawalSignature}?cluster=${srcWithdrawalNetwork}`" target="_blank" rel="noopener noreferrer">View transaction on Solana Explorer ↗</a></p>
+          <p v-if="srcWithdrawalError" class="src-withdrawal-error" role="alert">{{ srcWithdrawalError }}</p>
+        </form>
         <section v-if="!deletionScheduledAt" class="invite-preference" aria-labelledby="invite-link-title">
           <div class="invite-preference-heading">
             <div><span class="invite-eyebrow">YOUR PROFILE LINK</span><strong id="invite-link-title">Invite friends</strong><small>Earn 1,000 points for every successful sign-up.</small></div>
@@ -1746,6 +1884,19 @@ onBeforeUnmount(() => {
 .profile-coin-balance strong { color: #fff3d4; font-size: 19px; line-height: 1.1; }
 .profile-coin-balance small { color: #d7bd81; font-size: 9px; letter-spacing: .08em; }
 .profile-coin-balance em { color: #b7a16e; font: 700 8px 'DM Mono', monospace; font-style: normal; letter-spacing: .1em; }
+.src-withdrawal-form { display: grid; gap: 7px; margin-top: 9px; padding: 11px; border: 1px solid rgba(238, 181, 54, .2); border-radius: 10px; background: rgba(18, 17, 15, .55); }
+.src-withdrawal-form > label { color: #e6bd67; font: 800 8px 'DM Mono', monospace; letter-spacing: .08em; }
+.src-withdrawal-form > input,.src-withdrawal-amount-row > input { min-width: 0; border: 1px solid #474033; border-radius: 7px; background: #171612; color: #fff3d4; padding: 9px; font-size: 11px; }
+.src-withdrawal-amount-row { display: grid; grid-template-columns: minmax(70px, 1fr) auto auto; align-items: center; gap: 7px; }
+.src-withdrawal-amount-row > span { color: #e6bd67; font: 800 9px 'DM Mono', monospace; }
+.src-withdrawal-amount-row > button,.src-withdrawal-check { border: 1px solid #d5ad50; border-radius: 7px; background: #d5ad50; color: #211a0d; padding: 9px 12px; font: 800 8px 'DM Mono', monospace; cursor: pointer; }
+.src-withdrawal-amount-row > button:disabled,.src-withdrawal-check:disabled { opacity: .55; cursor: wait; }
+.src-withdrawal-form > small { color: #aa9d7e; font-size: 9px; }
+.src-withdrawal-success,.src-withdrawal-error { margin: 0; font-size: 10px; line-height: 1.45; }
+.src-withdrawal-success { color: #a7dbb7; }.src-withdrawal-error { color: #ff9a8f; }
+.src-withdrawal-success a { color: #f0cf79; }
+.src-withdrawal-check { justify-self: start; background: transparent; color: #e6bd67; }
+.src-withdrawal-error { margin: 7px 0 0; }
 .full-address { overflow-wrap: anywhere; margin-top: 15px; padding: 11px; border-radius: 8px; background: #1b1b1b; color: #999; font-size: 11px; }
 .wallet-balance { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding: 12px; border: 1px solid #303030; border-radius: 10px; }
 .wallet-balance div { display: grid; gap: 4px; }

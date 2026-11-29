@@ -1571,7 +1571,7 @@ onUnmounted(() => {
           <div class="cobra-token-launch" role="status">
             <div>
               <span>SHIBA RUG CHECKER TOKEN</span>
-              <strong>$SHIBA</strong>
+              <strong>$SRC</strong>
             </div>
             <p>The SHIBA RUG CHECKER community coin is launching soon. Launch timing and official contract details will be announced through verified SHIBA RUG CHECKER channels only.</p>
             <b>LAUNCHING SOON</b>
@@ -1581,7 +1581,7 @@ onUnmounted(() => {
               <span>SHIBA RUG CHECKER COMMUNITY REWARDS</span>
               <strong>Invite friends. Earn points. Unlock more.</strong>
             </div>
-            <p>Earn <b>1,000 points for every successful friend invitation</b>. Rewards can be converted to $SHIBA after launch and used to join selected SHIBA RUG CHECKER community events, drops, and experiences.</p>
+            <p>Earn <b>1,000 points for every successful friend invitation</b>. Rewards can be converted to $SRC after launch and used to join selected SHIBA RUG CHECKER community events, drops, and experiences.</p>
           </div>
           <small>Roadmap timing is subject to provider availability, data quality, testing, and product priorities.</small>
         </section>

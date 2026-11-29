@@ -35,11 +35,15 @@ function formatAmount(value: number) {
 }
 
 onMounted(() => {
+  window.addEventListener('cobra:src-withdrawal-completed', refreshHoldings)
   void refreshHoldings()
   refreshTimer = window.setInterval(() => { void refreshHoldings() }, 60_000)
 })
 
-onBeforeUnmount(() => window.clearInterval(refreshTimer))
+onBeforeUnmount(() => {
+  window.clearInterval(refreshTimer)
+  window.removeEventListener('cobra:src-withdrawal-completed', refreshHoldings)
+})
 </script>
 
 <template>

@@ -95,7 +95,7 @@ watch(() => props.token, () => load(true))
         </article>
         <article class="leaderboard-summary-card leaderboard-coin-note">
           <img src="/rug-checker-inu-coin.png" alt="" />
-          <div><span>RUG CHECKER INU</span><strong>Not launched</strong><small>Token coins are not included in this ranking.</small></div>
+          <div><span>SHIBA RUG CHECKER</span><strong>Coming soon</strong><small>Token coins are not included in this ranking.</small></div>
         </article>
       </div>
 
@@ -172,7 +172,7 @@ watch(() => props.token, () => load(true))
         </footer>
       </section>
 
-      <p class="leaderboard-footnote">Rankings reflect SHIBA RUG CHECKER points earned from community rewards and invites. Rug Checker Inu coins remain not launched.</p>
+      <p class="leaderboard-footnote">Rankings reflect SHIBA RUG CHECKER points earned from community rewards and invites. $SRC coins are coming soon.</p>
     </template>
   </section>
 </template>

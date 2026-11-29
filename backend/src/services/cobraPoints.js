@@ -63,6 +63,69 @@ export async function ensureRewardsTables() {
         )
       `)
       await query(`
+        CREATE TABLE IF NOT EXISTS cobra_src_conversions (
+          id BIGSERIAL PRIMARY KEY,
+          identity_key TEXT NOT NULL,
+          points_amount BIGINT NOT NULL CHECK (points_amount >= 30),
+          src_amount BIGINT NOT NULL CHECK (src_amount > 0),
+          request_id TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (identity_key, request_id)
+        )
+      `)
+      await query(`
+        CREATE TABLE IF NOT EXISTS cobra_src_reversals (
+          id BIGSERIAL PRIMARY KEY,
+          identity_key TEXT NOT NULL,
+          src_amount BIGINT NOT NULL CHECK (src_amount > 0),
+          points_amount BIGINT NOT NULL CHECK (points_amount >= 30),
+          request_id TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (identity_key, request_id)
+        )
+      `)
+      await query(`
+        ALTER TABLE cobra_src_conversions
+        DROP CONSTRAINT IF EXISTS cobra_src_conversions_points_amount_check
+      `)
+      await query(`
+        ALTER TABLE cobra_src_conversions
+        ADD CONSTRAINT cobra_src_conversions_points_amount_check CHECK (points_amount >= 30)
+      `)
+      await query(`
+        ALTER TABLE cobra_src_reversals
+        DROP CONSTRAINT IF EXISTS cobra_src_reversals_points_amount_check
+      `)
+      await query(`
+        ALTER TABLE cobra_src_reversals
+        ADD CONSTRAINT cobra_src_reversals_points_amount_check CHECK (points_amount >= 30)
+      `)
+      await query(`
+        CREATE TABLE IF NOT EXISTS cobra_src_withdrawals (
+          id BIGSERIAL PRIMARY KEY,
+          identity_key TEXT NOT NULL,
+          src_amount BIGINT NOT NULL CHECK (src_amount > 0),
+          destination TEXT NOT NULL,
+          request_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved', 'preparing', 'submitted', 'confirmed', 'failed')),
+          signature TEXT UNIQUE,
+          blockhash TEXT,
+          last_valid_block_height BIGINT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (identity_key, request_id)
+        )
+      `)
+      await query(`
+        ALTER TABLE cobra_src_withdrawals
+        DROP CONSTRAINT IF EXISTS cobra_src_withdrawals_status_check
+      `)
+      await query(`
+        ALTER TABLE cobra_src_withdrawals
+        ADD CONSTRAINT cobra_src_withdrawals_status_check
+        CHECK (status IN ('reserved', 'preparing', 'submitted', 'confirmed', 'failed'))
+      `)
+      await query(`
         CREATE TABLE IF NOT EXISTS cobra_game_config (
           game_id TEXT PRIMARY KEY,
           name TEXT NOT NULL,

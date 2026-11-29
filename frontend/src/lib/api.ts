@@ -1032,6 +1032,160 @@ export async function fetchDailyLoginReward(token: string): Promise<DailyLoginRe
   return payload
 }
 
+export async function fetchSrcConversion(token: string): Promise<{
+  srcBalance: number
+  totalPoints: number
+  minimumPoints: number
+  pointsPerSrc: number
+  withdrawalEnabled: boolean
+  withdrawalNetwork: string
+  withdrawalMessage: string
+}> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/src-conversion`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  const payload = await readApiResponse<{
+    srcBalance?: number
+    totalPoints?: number
+    minimumPoints?: number
+    pointsPerSrc?: number
+    withdrawalEnabled?: boolean
+    withdrawalNetwork?: string
+    withdrawalMessage?: string
+    error?: string
+  }>(response, 'Could not load $SRC conversion.')
+  if (
+    !response.ok
+    || typeof payload.srcBalance !== 'number'
+    || typeof payload.totalPoints !== 'number'
+    || typeof payload.minimumPoints !== 'number'
+    || typeof payload.pointsPerSrc !== 'number'
+    || typeof payload.withdrawalEnabled !== 'boolean'
+    || typeof payload.withdrawalNetwork !== 'string'
+    || typeof payload.withdrawalMessage !== 'string'
+  ) {
+    throw new Error(payload.error || 'Could not load $SRC conversion.')
+  }
+  return {
+    srcBalance: payload.srcBalance,
+    totalPoints: payload.totalPoints,
+    minimumPoints: payload.minimumPoints,
+    pointsPerSrc: payload.pointsPerSrc,
+    withdrawalEnabled: payload.withdrawalEnabled,
+    withdrawalNetwork: payload.withdrawalNetwork,
+    withdrawalMessage: payload.withdrawalMessage,
+  }
+}
+
+export type SrcWithdrawal = {
+  status: 'reserved' | 'preparing' | 'submitted' | 'confirmed'
+  srcAmount: number
+  destination: string
+  signature: string | null
+  srcBalance: number
+  network: string
+  message: string
+}
+
+function isSrcWithdrawal(value: unknown): value is SrcWithdrawal {
+  if (!value || typeof value !== 'object') return false
+  const withdrawal = value as Record<string, unknown>
+  return ['reserved', 'preparing', 'submitted', 'confirmed'].includes(String(withdrawal.status))
+    && typeof withdrawal.srcAmount === 'number'
+    && typeof withdrawal.destination === 'string'
+    && (withdrawal.signature === null || typeof withdrawal.signature === 'string')
+    && typeof withdrawal.srcBalance === 'number'
+    && typeof withdrawal.network === 'string'
+    && typeof withdrawal.message === 'string'
+}
+
+export async function withdrawSrcTokens(token: string, srcAmount: number, destination: string, requestId: string): Promise<SrcWithdrawal> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/src-conversion/withdraw`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ srcAmount, destination, requestId }),
+  })
+  const payload = await readApiResponse<{ withdrawal?: SrcWithdrawal; error?: string } & Partial<SrcWithdrawal>>(response, 'Could not withdraw $SRC.')
+  if (!response.ok && response.status !== 202) throw new Error(payload.error || 'Could not withdraw $SRC.')
+  if (!isSrcWithdrawal(payload)) throw new Error(payload.error || 'The withdrawal response was incomplete.')
+  return payload
+}
+
+export async function fetchSrcWithdrawalStatus(token: string, requestId: string): Promise<SrcWithdrawal> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/src-conversion/withdraw/${encodeURIComponent(requestId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  const payload = await readApiResponse<{ error?: string } & Partial<SrcWithdrawal>>(response, 'Could not check the SRC withdrawal.')
+  if (!response.ok || !isSrcWithdrawal(payload)) throw new Error(payload.error || 'Could not check the SRC withdrawal.')
+  return payload
+}
+
+export async function convertPointsToSrc(token: string, points: number, requestId: string): Promise<{ convertedPoints: number; convertedSrc: number; srcBalance: number; totalPoints: number; message: string }> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/src-conversion/convert`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ points, requestId }),
+  })
+  const payload = await readApiResponse<{
+    convertedPoints?: number
+    convertedSrc?: number
+    srcBalance?: number
+    totalPoints?: number
+    message?: string
+    error?: string
+  }>(response, 'Could not convert points.')
+  if (
+    !response.ok
+    || typeof payload.convertedPoints !== 'number'
+    || typeof payload.convertedSrc !== 'number'
+    || typeof payload.srcBalance !== 'number'
+    || typeof payload.totalPoints !== 'number'
+  ) {
+    throw new Error(payload.error || 'Could not convert points.')
+  }
+  return {
+    convertedPoints: payload.convertedPoints,
+    convertedSrc: payload.convertedSrc,
+    srcBalance: payload.srcBalance,
+    totalPoints: payload.totalPoints,
+    message: payload.message || 'Conversion complete.',
+  }
+}
+
+export async function reverseSrcToPoints(token: string, srcAmount: number, requestId: string): Promise<{ reversedSrc: number; convertedPoints: number; srcBalance: number; totalPoints: number; message: string }> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/src-conversion/reverse`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ srcAmount, requestId }),
+  })
+  const payload = await readApiResponse<{
+    reversedSrc?: number
+    convertedPoints?: number
+    srcBalance?: number
+    totalPoints?: number
+    message?: string
+    error?: string
+  }>(response, 'Could not swap $SRC.')
+  if (
+    !response.ok
+    || typeof payload.reversedSrc !== 'number'
+    || typeof payload.convertedPoints !== 'number'
+    || typeof payload.srcBalance !== 'number'
+    || typeof payload.totalPoints !== 'number'
+  ) {
+    throw new Error(payload.error || 'Could not swap $SRC.')
+  }
+  return {
+    reversedSrc: payload.reversedSrc,
+    convertedPoints: payload.convertedPoints,
+    srcBalance: payload.srcBalance,
+    totalPoints: payload.totalPoints,
+    message: payload.message || 'Swap complete.',
+  }
+}
+
 export async function claimAppDownloadReward(token: string): Promise<{ awarded: number; alreadyClaimed: boolean; totalPoints: number }> {
   const response = await fetch(`${apiBaseUrl}/api/rewards/app-download/claim`, {
     method: 'POST',

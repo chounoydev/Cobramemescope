@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  convertPointsToSrc,
+  fetchSrcConversion,
+  reverseSrcToPoints,
   fetchCobraGames,
   playCobraGame,
   type CobraGameConfig,
@@ -26,6 +29,14 @@ const scratchRevealed = ref([false, false, false])
 const pendingRequestId = ref('')
 const wheelRotation = ref(0)
 const wheelSpinning = ref(false)
+const srcBalance = ref(0)
+const conversionAmount = ref(30)
+const reverseAmount = ref(1)
+const swapMode = ref<'points-to-src' | 'src-to-points'>('points-to-src')
+const converting = ref(false)
+const conversionNotice = ref('')
+const conversionError = ref('')
+const conversionRequestId = ref('')
 const selectedGame = computed(() => games.value.find((game) => game.id === selectedGameId.value) || null)
 const selectedGameMeta = computed(() => gameCatalog.find((game) => game.id === selectedGameId.value) || gameCatalog[0] || {
   id: 'wheel',
@@ -175,6 +186,10 @@ async function loadGames() {
     games.value = []
     totalPoints.value = 0
     poolRemaining.value = 0
+    srcBalance.value = 0
+    conversionNotice.value = ''
+    conversionError.value = ''
+    conversionRequestId.value = ''
     loading.value = false
     error.value = ''
     return
@@ -182,11 +197,15 @@ async function loadGames() {
   loading.value = true
   error.value = ''
   try {
-    const data = await fetchCobraGames(token)
+    const [data, srcData] = await Promise.all([
+      fetchCobraGames(token),
+      fetchSrcConversion(token),
+    ])
     if (props.token !== token) return
     games.value = data.games
     totalPoints.value = data.totalPoints
     poolRemaining.value = data.poolRemaining
+    srcBalance.value = srcData.srcBalance
     const currentGame = data.games.find((game) => game.id === selectedGameId.value) || data.games[0]
     if (currentGame) {
       selectedGameId.value = currentGame.id
@@ -225,6 +244,78 @@ function resetPlayRequest() {
   pendingRequestId.value = ''
   error.value = ''
   resultMessage.value = ''
+}
+
+async function convertPoints() {
+  const token = props.token
+  if (!token) {
+    emit('openLogin')
+    return
+  }
+  const amount = Number(conversionAmount.value)
+  conversionError.value = ''
+  conversionNotice.value = ''
+  if (!Number.isSafeInteger(amount) || amount < 30 || amount % 30 !== 0) {
+    conversionError.value = 'Enter points in whole $SRC units of 30 points each.'
+    return
+  }
+  if (amount > totalPoints.value) {
+    conversionError.value = `You need ${formatPoints(amount)} points for this conversion.`
+    return
+  }
+  if (!conversionRequestId.value) conversionRequestId.value = crypto.randomUUID()
+  converting.value = true
+  try {
+    const data = await convertPointsToSrc(token, amount, conversionRequestId.value)
+    if (props.token !== token) return
+    totalPoints.value = data.totalPoints
+    srcBalance.value = data.srcBalance
+    conversionNotice.value = `Converted ${formatPoints(data.convertedPoints)} points to ${formatPoints(data.convertedSrc)} $SRC.`
+    conversionRequestId.value = ''
+    window.dispatchEvent(new Event('cobra:points-updated'))
+  } catch (cause) {
+    if (props.token === token) {
+      conversionError.value = cause instanceof Error ? cause.message : 'Could not convert points.'
+    }
+  } finally {
+    converting.value = false
+  }
+}
+
+async function swapSrcForPoints() {
+  const token = props.token
+  if (!token) {
+    emit('openLogin')
+    return
+  }
+  const amount = Number(reverseAmount.value)
+  conversionError.value = ''
+  conversionNotice.value = ''
+  if (!Number.isSafeInteger(amount) || amount < 1) {
+    conversionError.value = 'Enter a whole $SRC amount of at least 1.'
+    return
+  }
+  if (amount > srcBalance.value) {
+    conversionError.value = `You only have ${formatPoints(srcBalance.value)} $SRC available.`
+    return
+  }
+  if (!conversionRequestId.value) conversionRequestId.value = crypto.randomUUID()
+  converting.value = true
+  try {
+    const data = await reverseSrcToPoints(token, amount, conversionRequestId.value)
+    if (props.token !== token) return
+    totalPoints.value = data.totalPoints
+    srcBalance.value = data.srcBalance
+    conversionNotice.value = `Swapped ${formatPoints(data.reversedSrc)} $SRC for ${formatPoints(data.convertedPoints)} points.`
+    conversionRequestId.value = ''
+    window.dispatchEvent(new Event('cobra:points-updated'))
+  } catch (cause) {
+    if (props.token === token) {
+      conversionError.value = cause instanceof Error ? cause.message : 'Could not swap $SRC.'
+    }
+  } finally {
+    converting.value = false
+  }
 }
 
 function revealScratchTile(index: number) {
@@ -317,16 +408,48 @@ async function play() {
       <button v-if="token" type="button" class="arcade-refresh" :disabled="loading || playing" aria-label="Refresh arcade" @click="loadGames">↻</button>
     </header>
 
-    <aside class="src-conversion-card" aria-label="SRC Coin conversion status">
+    <aside class="src-conversion-card" aria-label="Convert SHIBA points to $SRC">
       <div class="src-conversion-copy">
-        <span class="src-conversion-kicker">SRC COIN <b>·</b> COMING SOON</span>
-        <strong>Points-to-SRC conversion isn’t live yet</strong>
-        <p>SRC Coin has not launched. Swaps and withdrawals are unavailable until launch; the conversion rate and redemption details will be announced then.</p>
+        <span class="src-conversion-kicker">$SRC <b>·</b> CONVERSION LIVE</span>
+        <strong>Swap points and $SRC</strong>
+        <p>30 points = 1 $SRC. 1 $SRC = 30 points.</p>
       </div>
-      <div class="src-conversion-minimum">
-        <span>PLANNED MINIMUM</span>
-        <strong>100,000 <small>points</small></strong>
+      <div v-if="token" class="src-swap-panel">
+        <div class="src-swap-tabs" role="tablist" aria-label="$SRC swap direction">
+          <button type="button" role="tab" :aria-selected="swapMode === 'points-to-src'" :class="{ active: swapMode === 'points-to-src' }" @click="swapMode = 'points-to-src'; conversionNotice = ''; conversionError = ''">POINTS → $SRC</button>
+          <button type="button" role="tab" :aria-selected="swapMode === 'src-to-points'" :class="{ active: swapMode === 'src-to-points' }" @click="swapMode = 'src-to-points'; conversionNotice = ''; conversionError = ''">$SRC → POINTS</button>
+        </div>
+        <form v-if="swapMode === 'points-to-src'" class="src-swap-form" @submit.prevent="convertPoints">
+          <div class="src-swap-side">
+            <label for="src-conversion-amount">YOU SELL</label>
+            <div class="src-swap-value"><input id="src-conversion-amount" v-model.number="conversionAmount" type="number" min="30" step="30" :disabled="converting" /><span class="coin-value"><img src="/shiba-rug-checker-points-coin.png" alt="" />POINTS</span></div>
+            <small>Balance: {{ formatPoints(totalPoints) }}</small>
+          </div>
+          <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="swapMode = 'src-to-points'">⇅</button>
+          <div class="src-swap-side">
+            <label>YOU RECEIVE</label>
+            <div class="src-swap-value readonly"><strong>{{ formatPoints(Number(conversionAmount) >= 30 && Number.isInteger(Number(conversionAmount) / 30) ? Number(conversionAmount) / 30 : 0) }}</strong><span class="coin-value"><img src="/rug-checker-inu-coin.png" alt="" />$SRC</span></div>
+          </div>
+          <button class="src-swap-submit" type="submit" :disabled="converting || totalPoints < 30">{{ converting ? 'SWAPPING…' : 'SWAP POINTS' }}</button>
+        </form>
+        <form v-else class="src-swap-form" @submit.prevent="swapSrcForPoints">
+          <div class="src-swap-side">
+            <label for="src-reverse-amount">YOU SELL</label>
+            <div class="src-swap-value"><input id="src-reverse-amount" v-model.number="reverseAmount" type="number" min="1" step="1" :disabled="converting" /><span class="coin-value"><img src="/rug-checker-inu-coin.png" alt="" />$SRC</span></div>
+            <small>Balance: {{ formatPoints(srcBalance) }}</small>
+          </div>
+          <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="swapMode = 'points-to-src'">⇅</button>
+          <div class="src-swap-side">
+            <label>YOU RECEIVE</label>
+            <div class="src-swap-value readonly"><strong>{{ formatPoints(Math.max(0, Number(reverseAmount) || 0) * 30) }}</strong><span class="coin-value"><img src="/shiba-rug-checker-points-coin.png" alt="" />POINTS</span></div>
+            <small>Available instantly</small>
+          </div>
+          <button class="src-swap-submit" type="submit" :disabled="converting || srcBalance < 1">{{ converting ? 'SWAPPING…' : 'SWAP $SRC' }}</button>
+        </form>
       </div>
+      <button v-else type="button" class="src-conversion-login" @click="emit('openLogin')">SIGN IN TO CONVERT</button>
+      <p v-if="conversionNotice" class="src-conversion-notice" role="status">{{ conversionNotice }}</p>
+      <p v-else-if="conversionError" class="src-conversion-notice error-hint" role="alert">{{ conversionError }}</p>
     </aside>
 
     <div v-if="token" class="arcade-wallet">
@@ -549,8 +672,9 @@ async function play() {
 @media (max-width: 560px) {
   .points-arcade { padding-top: 22px; }
   .arcade-header h1 { font-size: 29px; }
-  .src-conversion-card { align-items: flex-start; flex-direction: column; gap: 11px; }
-  .src-conversion-minimum { width: 100%; text-align: left; }
+  .src-conversion-card { grid-template-columns: 1fr; align-items: flex-start; gap: 11px; }
+  .src-swap-form { grid-template-columns: 1fr; }
+  .src-swap-direction { margin: 0; justify-self: center; }
   .arcade-wallet { grid-template-columns: 1fr; gap: 7px; }
   .arcade-wallet article { grid-template-columns: 1fr auto; align-items: center; }
   .arcade-wallet article > strong { grid-column: 2; grid-row: 1 / span 2; }
@@ -609,16 +733,32 @@ async function play() {
 .arcade-refresh { position: relative; z-index: 1; display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #594d78; border-radius: 11px; background: rgb(255 255 255 / 6%); color: #eee8ff; font-size: 19px; cursor: pointer; }
 .arcade-refresh:hover:not(:disabled) { background: rgb(255 255 255 / 12%); transform: rotate(35deg); }
 .arcade-refresh:disabled { opacity: .5; cursor: wait; }
-.src-conversion-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 12px; padding: 14px 17px; border: 1px solid #5b4b36; border-radius: 14px; background: linear-gradient(110deg, rgb(255 205 104 / 9%), rgb(28 24 43 / 94%) 58%); }
+.src-conversion-card { display: grid; grid-template-columns: minmax(190px, .7fr) minmax(360px, 1.3fr); align-items: center; gap: 8px 18px; margin-top: 12px; padding: 14px 17px; border: 1px solid #5b4b36; border-radius: 14px; background: linear-gradient(110deg, rgb(255 205 104 / 9%), rgb(28 24 43 / 94%) 58%); }
 .src-conversion-copy { display: grid; gap: 5px; }
 .src-conversion-kicker { color: #ffd27b; font: 800 8px 'DM Mono', monospace; letter-spacing: .1em; }
 .src-conversion-kicker b { color: #8d7d60; }
 .src-conversion-copy > strong { color: #fff7e8; font: 800 13px Manrope, sans-serif; }
 .src-conversion-copy > p { max-width: 660px; color: #b7aec0; font-size: 9px; line-height: 1.5; }
-.src-conversion-minimum { display: grid; flex: 0 0 auto; gap: 4px; padding: 9px 12px; border: 1px solid rgb(255 210 123 / 22%); border-radius: 10px; background: rgb(255 210 123 / 6%); text-align: right; }
-.src-conversion-minimum > span { color: #b6a98f; font: 800 7px 'DM Mono', monospace; letter-spacing: .08em; }
-.src-conversion-minimum > strong { color: #ffe0a2; font: 900 14px Manrope, sans-serif; white-space: nowrap; }
-.src-conversion-minimum > strong small { color: #c4b79e; font: 700 8px 'DM Mono', monospace; }
+.src-swap-panel { display: grid; gap: 7px; }
+.src-swap-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.src-swap-tabs button { border: 1px solid #504665; border-radius: 8px; background: #171427; color: #aaa2b9; font: 800 7px 'DM Mono', monospace; padding: 7px 6px; cursor: pointer; }
+.src-swap-tabs button.active { border-color: #ffd27b; background: rgb(255 210 123 / 12%); color: #ffe0a2; }
+.src-swap-form { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); align-items: end; gap: 7px; }
+.src-swap-side { display: grid; gap: 5px; }
+.src-swap-side > label { color: #b6a98f; font: 800 7px 'DM Mono', monospace; letter-spacing: .08em; }
+.src-swap-side > small { color: #938aa1; font-size: 8px; }
+.src-swap-value { display: flex; min-height: 38px; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid #504665; border-radius: 9px; background: #171427; padding: 7px 8px; }
+.src-swap-value input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: #fff7e8; font: 800 14px 'DM Mono', monospace; }
+.src-swap-value > span { flex: 0 0 auto; color: #ddd5e8; font: 800 8px 'DM Mono', monospace; }
+.src-swap-value > span b { display: inline-grid; width: 20px; height: 20px; margin-right: 4px; place-items: center; border-radius: 50%; background: #d5ae55; color: #20182d; }
+.src-swap-value .coin-value { display: inline-flex; align-items: center; gap: 5px; }
+.src-swap-value .coin-value img { width: 24px; height: 24px; object-fit: contain; filter: drop-shadow(0 3px 5px rgb(0 0 0 / 28%)); }
+.src-swap-value strong { color: #ffe0a2; font: 900 15px 'DM Mono', monospace; }
+.src-swap-direction { width: 28px; height: 28px; margin-bottom: 17px; border: 1px solid #504665; border-radius: 50%; background: #211a36; color: #d9c5ff; font-size: 12px; cursor: pointer; }
+.src-swap-submit, .src-conversion-login { grid-column: 1 / -1; border: 0; border-radius: 9px; background: linear-gradient(135deg, #ffd27b, #c99a45); color: #231a0d; font: 900 8px 'DM Mono', monospace; padding: 9px 12px; cursor: pointer; }
+.src-swap-submit:disabled { opacity: .55; cursor: wait; }
+.src-conversion-login { justify-self: end; }
+.src-conversion-notice { grid-column: 1 / -1; margin: 2px 0 0; color: #bfe9d5; font-size: 9px; }
 .arcade-wallet { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; margin: 14px 0 27px; }
 .arcade-wallet article { position: relative; display: grid; min-width: 0; gap: 5px; overflow: hidden; padding: 14px 15px; border: 1px solid var(--arcade-line); border-radius: 15px; background: linear-gradient(140deg, #1a1731, #121223 85%); }
 .arcade-wallet article > span { color: #a7a1bb; font: 800 8px 'DM Mono', monospace; letter-spacing: .1em; }
