@@ -136,7 +136,6 @@ const signupUsername = ref('')
 const avatarSeed = ref(0)
 const inviteCode = ref('')
 const invitedCount = ref(0)
-const pointBalance = ref(0)
 const inviteLoading = ref(false)
 const inviteError = ref('')
 const inviteNotice = ref('')
@@ -475,7 +474,6 @@ function clearConnection() {
   avatarSeed.value = 0
   inviteCode.value = ''
   invitedCount.value = 0
-  pointBalance.value = 0
   inviteError.value = ''
   inviteNotice.value = ''
   profileSetup.value = false
@@ -745,7 +743,6 @@ async function loadReferralStats() {
     const stats = await fetchReferralStats(sessionToken.value)
     inviteCode.value = stats.inviteCode
     invitedCount.value = stats.invitedCount
-    pointBalance.value = stats.totalPoints
   } catch (error) {
     inviteError.value = readableError(error)
   } finally {
@@ -1408,9 +1405,9 @@ onBeforeUnmount(() => {
           <div class="connected-details"><strong>{{ username || walletName }}</strong><span>{{ walletName }} · {{ network }}</span></div>
           <span class="address-short">{{ walletType ? shortenedAddress : '' }}</span>
         </div>
-        <div class="profile-coin-balance" role="status" :aria-label="`${pointBalance.toLocaleString()} SHIBA RUG CHECKER points`">
-          <img src="/shiba-rug-checker-point-coin.png" alt="" />
-          <div><span>SHIBA RUG CHECKER COIN BALANCE</span><strong>{{ pointBalance.toLocaleString() }} <small>POINTS</small></strong></div>
+        <div class="profile-coin-balance" role="status" aria-label="Rug Checker Inu balance is 0 coins. The token is not launched.">
+          <img src="/rug-checker-inu-coin.png" alt="" />
+          <div><span>RUG CHECKER INU</span><strong>0 <small>COINS</small></strong><em>NOT LAUNCHED</em></div>
         </div>
         <section v-if="!deletionScheduledAt" class="invite-preference" aria-labelledby="invite-link-title">
           <div class="invite-preference-heading">
@@ -1688,6 +1685,7 @@ onBeforeUnmount(() => {
 .profile-coin-balance > div > span { color: #e6bd67; font: 800 9px 'DM Mono', monospace; letter-spacing: .1em; }
 .profile-coin-balance strong { color: #fff3d4; font-size: 19px; line-height: 1.1; }
 .profile-coin-balance small { color: #d7bd81; font-size: 9px; letter-spacing: .08em; }
+.profile-coin-balance em { color: #b7a16e; font: 700 8px 'DM Mono', monospace; font-style: normal; letter-spacing: .1em; }
 .full-address { overflow-wrap: anywhere; margin-top: 15px; padding: 11px; border-radius: 8px; background: #1b1b1b; color: #999; font-size: 11px; }
 .wallet-balance { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding: 12px; border: 1px solid #303030; border-radius: 10px; }
 .wallet-balance div { display: grid; gap: 4px; }
