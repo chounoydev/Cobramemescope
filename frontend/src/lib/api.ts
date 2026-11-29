@@ -280,6 +280,13 @@ export type RewardsLeaderboardEntry = {
   invitedCount: number
 }
 
+export type RewardsLeaderboardPage = {
+  leaders: RewardsLeaderboardEntry[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export type PromotionCurrency = 'SOL' | 'USDT' | 'USDC'
 
 export type PromotionOptions = {
@@ -814,13 +821,17 @@ export async function fetchDailyLoginReward(token: string): Promise<DailyLoginRe
   return payload
 }
 
-export async function fetchRewardsLeaderboard(token: string): Promise<RewardsLeaderboardEntry[]> {
-  const response = await fetch(`${apiBaseUrl}/api/rewards/leaderboard`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
-  const payload = await readApiResponse<{ leaders?: RewardsLeaderboardEntry[]; error?: string }>(response, 'Could not load the points leaderboard.')
-  if (!response.ok || !Array.isArray(payload.leaders)) {
+export async function fetchRewardsLeaderboard(token: string, limit = 10, offset = 0): Promise<RewardsLeaderboardPage> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  const response = await fetch(`${apiBaseUrl}/api/rewards/leaderboard?${params}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+  const payload = await readApiResponse<{ leaders?: RewardsLeaderboardEntry[]; total?: number; limit?: number; offset?: number; error?: string }>(response, 'Could not load the points leaderboard.')
+  if (!response.ok || !Array.isArray(payload.leaders) || !payload.leaders.every((leader) =>
+    leader && typeof leader.rank === 'number' && typeof leader.username === 'string'
+      && typeof leader.points === 'number' && typeof leader.invitedCount === 'number',
+  ) || typeof payload.total !== 'number' || typeof payload.limit !== 'number' || typeof payload.offset !== 'number') {
     throw new Error(payload.error || 'Could not load the points leaderboard.')
   }
-  return payload.leaders
+  return { leaders: payload.leaders, total: payload.total, limit: payload.limit, offset: payload.offset }
 }
 
 export async function claimDailyLoginReward(token: string): Promise<DailyLoginReward> {

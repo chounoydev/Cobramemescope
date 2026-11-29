@@ -13,7 +13,7 @@ import {
 } from '../lib/api'
 
 const props = defineProps<{ token?: string }>()
-const emit = defineEmits<{ openLogin: [] }>()
+const emit = defineEmits<{ openLogin: []; openLeaderboard: [] }>()
 
 const loading = ref(false)
 const error = ref('')
@@ -103,9 +103,9 @@ async function loadRewardsLeaderboard() {
   leaderboardLoading.value = true
   leaderboardError.value = ''
   try {
-    const leaders = await fetchRewardsLeaderboard(token)
+    const result = await fetchRewardsLeaderboard(token, 10, 0)
     if (props.token !== token) return
-    leaderboard.value = leaders
+    leaderboard.value = result.leaders
   } catch (cause) {
     if (props.token !== token) return
     leaderboardError.value = cause instanceof Error ? cause.message : 'Could not load the points leaderboard.'
@@ -275,6 +275,7 @@ watch(() => props.token, load)
             </tbody>
           </table>
         </div>
+        <button type="button" class="task-leaderboard-link" @click="emit('openLeaderboard')">VIEW FULL LEADERBOARD <span aria-hidden="true">→</span></button>
       </section>
 
       <section class="task-mission-panel" aria-labelledby="task-missions-heading">
@@ -376,6 +377,8 @@ watch(() => props.token, load)
     .task-referral-notice { color: #a9f1c4; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .task-leaderboard-panel { overflow: hidden; }
+    .task-leaderboard-link { display: flex; min-height: 40px; align-items: center; justify-content: center; gap: 7px; margin: 0 24px 18px; padding: 8px 11px; border: 1px solid rgba(143,240,177,.25); border-radius: 7px; background: rgba(143,240,177,.06); color: #a9f1c4; font: 700 .6rem 'DM Mono', monospace; letter-spacing: .06em; white-space: nowrap; cursor: pointer; }
+    .task-leaderboard-link:hover { border-color: rgba(143,240,177,.52); background: rgba(143,240,177,.11); }
     .task-leaderboard-caption, .task-leaderboard-message { margin: 0; padding: 16px 24px; color: #91a0a4; font-size: .82rem; }
     .task-leaderboard-error { color: #ffc3c3; }
     .task-leaderboard-table-wrap { overflow-x: auto; }

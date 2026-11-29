@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Bell, House } from '@lucide/vue'
+import { Bell, House, Trophy } from '@lucide/vue'
 import { Capacitor } from '@capacitor/core'
 import AdsBanner from './components/AdsBanner.vue'
 import AdminChatDashboard from './components/AdminChatDashboard.vue'
@@ -14,13 +14,14 @@ import OwnerDonorDashboard from './components/OwnerDonorDashboard.vue'
 import ScanReport from './components/ScanReport.vue'
 import TokenLogo from './components/TokenLogo.vue'
 import TaskCenter from './components/TaskCenter.vue'
+import RewardsLeaderboardPage from './components/RewardsLeaderboardPage.vue'
 import PromoteToken from './components/PromoteToken.vue'
 import TrendingTable from './components/TrendingTable.vue'
 import WalletButton from './components/WalletButton.vue'
 import { fetchAdminAccess, fetchContractScan, fetchDonorDashboard, fetchLandingEvents, fetchMarket, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type LandingEvent, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
 import { formatCurrency } from './lib/currency'
 
-type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'promote'
+type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'leaderboard' | 'promote'
 type AdminSection = 'content' | 'donors' | 'chat'
 type WalletSession = { address: string; token: string } | null
 const appPagePaths: Record<AppPage, string> = {
@@ -29,6 +30,7 @@ const appPagePaths: Record<AppPage, string> = {
   markets: '/markets',
   watchlist: '/watchlist',
   tasks: '/task',
+  leaderboard: '/leaderboard',
   promote: '/promote',
 }
 const appPagesByPath: Record<string, AppPage> = {
@@ -38,6 +40,7 @@ const appPagesByPath: Record<string, AppPage> = {
   '/watchlist': 'watchlist',
   '/task': 'tasks',
   '/tasks': 'tasks',
+  '/leaderboard': 'leaderboard',
   '/promote': 'promote',
 }
 
@@ -390,6 +393,7 @@ const pageHeading = computed(() => {
   if (activePage.value === 'landing') return 'Home & announcement'
   if (activePage.value === 'scanner') return 'Analyze token'
   if (activePage.value === 'watchlist') return 'Your watchlist'
+  if (activePage.value === 'leaderboard') return 'Community leaderboard'
   return 'New & moving'
 })
 const isOwnerWallet = computed(() => walletSession.value?.address === ownerWalletAddress)
@@ -843,6 +847,11 @@ function openTaskCenter() {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+function openLeaderboard() {
+  activePage.value = 'leaderboard'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
 function openPromotions() {
   activePage.value = 'promote'
   window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -1059,8 +1068,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.12.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.12.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.13.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.13.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -1213,6 +1222,7 @@ onUnmounted(() => {
         <button type="button" :class="{ selected: activePage === 'markets' }" :aria-current="activePage === 'markets' ? 'page' : undefined" @click="activePage = 'markets'">market tape<i>↗</i></button>
         <button type="button" :class="{ selected: activePage === 'watchlist' }" :aria-current="activePage === 'watchlist' ? 'page' : undefined" @click="activePage = 'watchlist'">watchlist<i class="nav-watchlist-icon"><span aria-hidden="true">☆</span><small>{{ (favorites.length + savedTrendingCoins.length).toString().padStart(2, '0') }}</small></i></button>
         <button type="button" :class="{ selected: activePage === 'tasks' }" :aria-current="activePage === 'tasks' ? 'page' : undefined" @click="openTaskCenter">tasks<i>+</i></button>
+        <button type="button" :class="{ selected: activePage === 'leaderboard' }" :aria-current="activePage === 'leaderboard' ? 'page' : undefined" @click="openLeaderboard">leaderboard<i class="nav-leaderboard-icon"><Trophy aria-hidden="true" /></i></button>
         <button type="button" :class="{ selected: activePage === 'promote' }" :aria-current="activePage === 'promote' ? 'page' : undefined" @click="openPromotions">promote<i>↗</i></button>
       </nav>
       <div class="scanner-nav-label chain-label">SUPPORTED CHAINS</div>
@@ -1481,7 +1491,10 @@ onUnmounted(() => {
       </section>
 
       <section v-else-if="activePage === 'tasks'" class="market-page task-center-market-page">
-        <TaskCenter :token="walletSession?.token" @open-login="openAccountLogin" />
+        <TaskCenter :token="walletSession?.token" @open-login="openAccountLogin" @open-leaderboard="openLeaderboard" />
+      </section>
+      <section v-else-if="activePage === 'leaderboard'" class="market-page leaderboard-market-page">
+        <RewardsLeaderboardPage :token="walletSession?.token" @open-login="openAccountLogin" />
       </section>
       <section v-else-if="activePage === 'promote'" class="market-page promotion-market-page">
         <PromoteToken :token="walletSession?.token" @open-login="openAccountLogin" />

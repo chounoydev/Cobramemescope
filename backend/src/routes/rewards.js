@@ -43,7 +43,11 @@ router.post('/daily-login/claim', requireAuth, async (request, response, next) =
   }
 })
 
-router.get('/leaderboard', requireAuth, async (_request, response, next) => {
+router.get('/leaderboard', requireAuth, async (request, response, next) => {
+  const parsedLimit = Number.parseInt(String(request.query.limit || '50'), 10)
+  const parsedOffset = Number.parseInt(String(request.query.offset || '0'), 10)
+  const limit = Math.min(Math.max(Number.isNaN(parsedLimit) ? 50 : parsedLimit, 1), 50)
+  const offset = Math.max(Number.isNaN(parsedOffset) ? 0 : parsedOffset, 0)
   try {
     await ensureRewardsTables()
     const result = await query(
@@ -59,16 +63,22 @@ router.get('/leaderboard', requireAuth, async (_request, response, next) => {
          FROM user_profiles
          WHERE referred_by_identity_key IS NOT NULL
          GROUP BY referred_by_identity_key
+       ),
+       leaderboard AS (
+         SELECT ROW_NUMBER() OVER (ORDER BY balances.points DESC, balances.identity_key)::INTEGER AS rank,
+                COALESCE(NULLIF(BTRIM(profiles.username), ''), 'SHIBA MEMBER') AS username,
+                balances.points,
+                COALESCE(referral_counts.invited_count, 0)::INTEGER AS invited_count
+         FROM point_balances AS balances
+         LEFT JOIN user_profiles AS profiles ON profiles.identity_key = balances.identity_key
+         LEFT JOIN referral_counts ON referral_counts.identity_key = balances.identity_key
        )
-       SELECT ROW_NUMBER() OVER (ORDER BY balances.points DESC, balances.identity_key)::INTEGER AS rank,
-              COALESCE(NULLIF(BTRIM(profiles.username), ''), 'SHIBA MEMBER') AS username,
-              balances.points,
-              COALESCE(referral_counts.invited_count, 0)::INTEGER AS invited_count
-       FROM point_balances AS balances
-       LEFT JOIN user_profiles AS profiles ON profiles.identity_key = balances.identity_key
-       LEFT JOIN referral_counts ON referral_counts.identity_key = balances.identity_key
-       ORDER BY balances.points DESC, balances.identity_key
-       LIMIT 10`,
+       SELECT leaderboard.*,
+              (SELECT COUNT(*)::INTEGER FROM leaderboard) AS total_count
+       FROM leaderboard
+       ORDER BY rank
+       LIMIT $1 OFFSET $2`,
+      [limit, offset],
     )
     response.set('Cache-Control', 'private, no-store')
     response.json({
@@ -78,6 +88,9 @@ router.get('/leaderboard', requireAuth, async (_request, response, next) => {
         points: Number(row.points),
         invitedCount: Number(row.invited_count),
       })),
+      total: Number(result.rows[0]?.total_count || 0),
+      limit,
+      offset,
     })
   } catch (error) {
     next(error)
