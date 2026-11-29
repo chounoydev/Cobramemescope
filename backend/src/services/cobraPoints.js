@@ -53,6 +53,104 @@ export async function ensureRewardsTables() {
         )
       `)
       await query(`
+        CREATE TABLE IF NOT EXISTS cobra_game_transactions (
+          id BIGSERIAL PRIMARY KEY,
+          identity_key TEXT NOT NULL,
+          amount BIGINT NOT NULL CHECK (amount <> 0),
+          reason TEXT NOT NULL,
+          reason_key TEXT NOT NULL UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `)
+      await query(`
+        CREATE TABLE IF NOT EXISTS cobra_game_config (
+          game_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          active BOOLEAN NOT NULL DEFAULT TRUE,
+          min_bet INTEGER NOT NULL CHECK (min_bet > 0),
+          max_bet INTEGER NOT NULL CHECK (max_bet >= min_bet),
+          normal_chance_bp INTEGER NOT NULL CHECK (normal_chance_bp BETWEEN 0 AND 10000),
+          normal_multiplier INTEGER NOT NULL CHECK (normal_multiplier BETWEEN 1 AND 1000),
+          mini_jackpot_chance_bp INTEGER NOT NULL CHECK (mini_jackpot_chance_bp BETWEEN 0 AND 10000),
+          mini_jackpot_multiplier INTEGER NOT NULL CHECK (mini_jackpot_multiplier BETWEEN 1 AND 1000),
+          jackpot_chance_bp INTEGER NOT NULL CHECK (jackpot_chance_bp BETWEEN 0 AND 10000),
+          jackpot_multiplier INTEGER NOT NULL CHECK (jackpot_multiplier BETWEEN 1 AND 1000),
+          daily_winner_cap INTEGER NOT NULL CHECK (daily_winner_cap >= 0),
+          daily_payout_cap BIGINT NOT NULL CHECK (daily_payout_cap >= 0),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          CHECK (normal_chance_bp + mini_jackpot_chance_bp + jackpot_chance_bp <= 10000)
+        )
+      `)
+      await query(`
+        INSERT INTO cobra_game_config
+          (game_id, name, min_bet, max_bet, normal_chance_bp, normal_multiplier,
+           mini_jackpot_chance_bp, mini_jackpot_multiplier, jackpot_chance_bp,
+           jackpot_multiplier, daily_winner_cap, daily_payout_cap)
+        VALUES
+          ('wheel', 'Spin Wheel', 10, 1000, 4500, 2, 100, 3, 10, 5, 100, 100000),
+          ('dice', 'Dice Roll', 10, 1000, 4500, 2, 100, 3, 10, 5, 100, 100000),
+          ('slots', 'Slots', 10, 1000, 4500, 2, 100, 3, 10, 5, 100, 100000),
+          ('scratch', 'Scatter Scratch', 10, 1000, 4500, 2, 100, 3, 10, 5, 100, 100000),
+          ('cards', 'High Card', 10, 1000, 4500, 2, 100, 3, 10, 5, 100, 100000)
+        ON CONFLICT (game_id) DO NOTHING
+      `)
+      await query(`
+        UPDATE cobra_game_config
+        SET normal_chance_bp = 4500,
+            mini_jackpot_multiplier = 3,
+            jackpot_multiplier = 5,
+            updated_at = NOW()
+        WHERE game_id IN ('wheel', 'dice', 'slots', 'scratch', 'cards')
+          AND normal_chance_bp = 2000 AND normal_multiplier = 2
+          AND mini_jackpot_chance_bp = 100 AND mini_jackpot_multiplier = 10
+          AND jackpot_chance_bp = 10 AND jackpot_multiplier = 100
+      `)
+      await query(`
+        UPDATE cobra_game_config
+        SET normal_multiplier = LEAST(normal_multiplier, 2),
+            mini_jackpot_multiplier = LEAST(mini_jackpot_multiplier, 3),
+            jackpot_multiplier = LEAST(jackpot_multiplier, 5),
+            updated_at = NOW()
+        WHERE normal_multiplier > 2
+           OR mini_jackpot_multiplier > 3
+           OR jackpot_multiplier > 5
+      `)
+      await query(`
+        UPDATE cobra_game_config
+        SET normal_chance_bp = FLOOR(normal_chance_bp * 9500.0 /
+              (normal_chance_bp * normal_multiplier
+               + mini_jackpot_chance_bp * mini_jackpot_multiplier
+               + jackpot_chance_bp * jackpot_multiplier))::INTEGER,
+            mini_jackpot_chance_bp = FLOOR(mini_jackpot_chance_bp * 9500.0 /
+              (normal_chance_bp * normal_multiplier
+               + mini_jackpot_chance_bp * mini_jackpot_multiplier
+               + jackpot_chance_bp * jackpot_multiplier))::INTEGER,
+            jackpot_chance_bp = FLOOR(jackpot_chance_bp * 9500.0 /
+              (normal_chance_bp * normal_multiplier
+               + mini_jackpot_chance_bp * mini_jackpot_multiplier
+               + jackpot_chance_bp * jackpot_multiplier))::INTEGER,
+            updated_at = NOW()
+        WHERE normal_chance_bp * normal_multiplier
+            + mini_jackpot_chance_bp * mini_jackpot_multiplier
+            + jackpot_chance_bp * jackpot_multiplier > 9500
+      `)
+      await query(`
+        CREATE TABLE IF NOT EXISTS cobra_game_plays (
+          id BIGSERIAL PRIMARY KEY,
+          identity_key TEXT NOT NULL,
+          game_id TEXT NOT NULL REFERENCES cobra_game_config(game_id),
+          request_id TEXT NOT NULL,
+          wager INTEGER NOT NULL CHECK (wager > 0),
+          roll INTEGER NOT NULL CHECK (roll BETWEEN 0 AND 9999),
+          outcome TEXT NOT NULL CHECK (outcome IN ('loss', 'normal', 'mini_jackpot', 'jackpot')),
+          payout BIGINT NOT NULL DEFAULT 0 CHECK (payout >= 0),
+          suppressed_reason TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (identity_key, request_id)
+        )
+      `)
+      await query('CREATE INDEX IF NOT EXISTS cobra_game_plays_daily_idx ON cobra_game_plays (game_id, created_at)')
+      await query(`
         CREATE TABLE IF NOT EXISTS cobra_task_completions (
           identity_key TEXT NOT NULL,
           task_id TEXT NOT NULL REFERENCES cobra_tasks(id) ON DELETE CASCADE,
@@ -80,6 +178,18 @@ export async function ensureRewardsTables() {
           longest_streak INTEGER NOT NULL DEFAULT 0,
           last_claim_date DATE,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `)
+      await query(`
+        CREATE TABLE IF NOT EXISTS cobra_admin_point_awards (
+          id BIGSERIAL PRIMARY KEY,
+          reason_key TEXT NOT NULL UNIQUE REFERENCES cobra_point_ledger(reason_key),
+          recipient_identity_key TEXT NOT NULL,
+          recipient_username TEXT NOT NULL,
+          amount BIGINT NOT NULL CHECK (amount > 0),
+          note TEXT NOT NULL,
+          admin_identity_key TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `)
       await reconcileExistingReferrals()
@@ -173,7 +283,11 @@ export async function getCobraPoints(identityKey) {
   await ensureRewardsTables()
   const result = await query(
     `SELECT COALESCE(SUM(amount), 0)::BIGINT AS total_points
-     FROM cobra_point_ledger WHERE identity_key = $1`,
+     FROM (
+       SELECT amount FROM cobra_point_ledger WHERE identity_key = $1
+       UNION ALL
+       SELECT amount FROM cobra_game_transactions WHERE identity_key = $1
+     ) AS point_entries`,
     [identityKey],
   )
   return Number(result.rows[0]?.total_points || 0)

@@ -2,11 +2,14 @@
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   addStaffWallet,
+  awardAdminPoints,
   banAdminUser,
   deleteLandingEvent,
   deleteStaffWallet,
   fetchAdminEvents,
   fetchAdminInviteLeaderboard,
+  fetchAdminGameConfigs,
+  fetchAdminPointAwards,
   fetchAdminStaff,
   fetchAdminUsers,
   fetchSiteTheme,
@@ -17,10 +20,13 @@ import {
   fetchAdminRewardSubmissions,
   decideAdminRewardSubmission,
   saveAdminEvent,
+  saveAdminGameConfig,
   saveAdminSiteTheme,
   unbanAdminUser,
   uploadAdminEventImage,
   type AdminUser,
+  type AdminPointAward,
+  type CobraGameConfig,
   type AdminInviteLeader,
   type LandingEvent,
   type SeasonalTheme,
@@ -63,19 +69,36 @@ const inviteTotal = ref(0)
 const invitesLoading = ref(false)
 const inviteError = ref('')
 let inviteLoadSequence = 0
+let awardHistoryLoadSequence = 0
+let gameConfigLoadSequence = 0
 const banTarget = ref<AdminUser | null>(null)
 const banReason = ref('')
 const userSaving = ref(false)
 let userLoadSequence = 0
 let userRefreshTimer: number | undefined
+let rewardRefreshInProgress = false
 const eventForm = reactive({ badge: '', title: '', description: '', eventDate: '', cta: '', linkUrl: '', imageUrl: '' })
 const rewardTasks = ref<CobraTask[]>([])
 const rewardSupply = ref(17_000_000)
 const rewardRemaining = ref(17_000_000)
+const rewardPoolError = ref('')
 const rewardTaskForm = reactive({
   title: '', description: '', points: 100, active: true, taskType: 'general' as 'general' | 'social',
   platform: '', actionUrl: '', verification: 'manual' as 'automatic' | 'manual', proofLabel: 'Proof link or username',
 })
+const adminPointAwards = ref<AdminPointAward[]>([])
+const awardHistoryLoading = ref(false)
+const awardHistoryError = ref('')
+const pointAwardForm = reactive({ username: '', points: 300, note: '' })
+const pointAwardSaving = ref(false)
+const pointAwardError = ref('')
+const pointAwardNotice = ref('')
+const pendingPointAwardRequestId = ref('')
+const adminGameConfigs = ref<CobraGameConfig[]>([])
+const gameConfigLoading = ref(false)
+const gameConfigError = ref('')
+const gameConfigNotice = ref('')
+const gameConfigSavingId = ref<CobraGameConfig['id'] | null>(null)
 const rewardSubmissions = ref<any[]>([])
 const editingRewardTaskId = ref<string | null>(null)
 const themeOptions: { id: SeasonalTheme; label: string; description: string; icon: string }[] = [
@@ -161,6 +184,7 @@ async function loadDashboard() {
       rewardTasks.value = rewards.tasks
       rewardSupply.value = rewards.totalSupply
       rewardRemaining.value = rewards.remainingSupply
+      rewardPoolError.value = ''
       rewardSubmissions.value = await fetchAdminRewardSubmissions(props.token)
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : 'Could not load SHIBA RUG CHECKER rewards.'
@@ -378,6 +402,144 @@ async function loadInviteLeaderboard(offset = 0) {
   }
 }
 
+async function refreshRewardPanel() {
+  if (rewardRefreshInProgress || gameConfigSavingId.value || pointAwardSaving.value) return
+  rewardRefreshInProgress = true
+  try {
+    const rewards = await fetchAdminRewards(props.token)
+    rewardSupply.value = rewards.totalSupply
+    rewardRemaining.value = rewards.remainingSupply
+    if (props.role === 'owner') {
+      const currentConfigs = adminGameConfigs.value
+      const refreshedConfigs = await fetchAdminGameConfigs(props.token)
+      const refreshedById = new Map(refreshedConfigs.map((game) => [game.id, game]))
+      adminGameConfigs.value = currentConfigs.length
+        ? currentConfigs.map((game) => {
+          const refreshed = refreshedById.get(game.id)
+          return refreshed
+            ? { ...game, todayWinners: refreshed.todayWinners, todayPaid: refreshed.todayPaid }
+            : game
+        })
+        : refreshedConfigs
+    }
+    rewardPoolError.value = ''
+  } catch (cause) {
+    rewardPoolError.value = cause instanceof Error ? cause.message : 'Could not refresh the game points pool.'
+  } finally {
+    rewardRefreshInProgress = false
+  }
+}
+
+async function loadAdminPointAwards() {
+  if (props.role !== 'owner') return
+  const sequence = ++awardHistoryLoadSequence
+  awardHistoryLoading.value = true
+  awardHistoryError.value = ''
+  try {
+    const awards = await fetchAdminPointAwards(props.token)
+    if (sequence === awardHistoryLoadSequence) adminPointAwards.value = awards
+  } catch (cause) {
+    if (sequence === awardHistoryLoadSequence) {
+      awardHistoryError.value = cause instanceof Error ? cause.message : 'Could not load the points award history.'
+    }
+  } finally {
+    if (sequence === awardHistoryLoadSequence) awardHistoryLoading.value = false
+  }
+}
+
+async function loadAdminGameConfigs() {
+  if (props.role !== 'owner') return
+  const sequence = ++gameConfigLoadSequence
+  gameConfigLoading.value = true
+  gameConfigError.value = ''
+  try {
+    const configs = await fetchAdminGameConfigs(props.token)
+    if (sequence === gameConfigLoadSequence) adminGameConfigs.value = configs
+  } catch (cause) {
+    if (sequence === gameConfigLoadSequence) {
+      gameConfigError.value = cause instanceof Error ? cause.message : 'Could not load game controls.'
+    }
+  } finally {
+    if (sequence === gameConfigLoadSequence) gameConfigLoading.value = false
+  }
+}
+
+function openRewardsSection() {
+  activeSection.value = 'rewards'
+  if (props.role === 'owner') {
+    void loadAdminPointAwards()
+    void loadAdminGameConfigs()
+  }
+}
+
+async function saveGameConfig(game: CobraGameConfig) {
+  if (props.role !== 'owner' || gameConfigSavingId.value) return
+  gameConfigSavingId.value = game.id
+  gameConfigError.value = ''
+  gameConfigNotice.value = ''
+  try {
+    const saved = await saveAdminGameConfig(props.token, game)
+    adminGameConfigs.value = adminGameConfigs.value.map((entry) => entry.id === saved.id ? saved : entry)
+    gameConfigNotice.value = `${saved.name} settings saved.`
+  } catch (cause) {
+    gameConfigError.value = cause instanceof Error ? cause.message : 'Could not save this game configuration.'
+  } finally {
+    gameConfigSavingId.value = null
+  }
+}
+
+function resetPointAwardRequest() {
+  pendingPointAwardRequestId.value = ''
+  pointAwardError.value = ''
+  pointAwardNotice.value = ''
+}
+
+async function awardPointsToUser() {
+  const username = pointAwardForm.username.trim()
+  const points = Number(pointAwardForm.points)
+  const note = pointAwardForm.note.trim()
+  if (props.role !== 'owner' || pointAwardSaving.value) return
+  if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) {
+    pointAwardError.value = 'Enter the user’s exact username (3–24 letters, numbers, or underscores).'
+    return
+  }
+  if (!Number.isSafeInteger(points) || points < 1 || points > 100000) {
+    pointAwardError.value = 'Enter a whole-number award from 1 to 100,000 points.'
+    return
+  }
+  if (!note || note.length > 300) {
+    pointAwardError.value = 'Enter an award reason of up to 300 characters.'
+    return
+  }
+  if (!window.confirm(`Award ${points.toLocaleString()} points to @${username}?\n\nReason: ${note}\n\nThis grant will be recorded in the admin audit history.`)) return
+
+  pointAwardSaving.value = true
+  pointAwardError.value = ''
+  pointAwardNotice.value = ''
+  try {
+    if (!pendingPointAwardRequestId.value) pendingPointAwardRequestId.value = crypto.randomUUID()
+    const result = await awardAdminPoints(props.token, {
+      username,
+      points,
+      note,
+      requestId: pendingPointAwardRequestId.value,
+    })
+    rewardRemaining.value = result.remainingSupply
+    pointAwardNotice.value = result.alreadyProcessed
+      ? `This grant was already recorded for @${result.award.username}. Their current total is ${result.totalPoints.toLocaleString()} points.`
+      : `Recorded ${result.award.points.toLocaleString()} points for @${result.award.username}. Their new total is ${result.totalPoints.toLocaleString()} points.`
+    pointAwardForm.username = ''
+    pointAwardForm.points = 300
+    pointAwardForm.note = ''
+    pendingPointAwardRequestId.value = ''
+    await loadAdminPointAwards()
+  } catch (cause) {
+    pointAwardError.value = cause instanceof Error ? cause.message : 'Could not record this points award.'
+  } finally {
+    pointAwardSaving.value = false
+  }
+}
+
 function openUserSection(section: 'users') {
   activeSection.value = section
   void loadUsers()
@@ -460,6 +622,8 @@ onMounted(() => {
   userRefreshTimer = window.setInterval(() => {
     if (activeSection.value === 'users' && !usersLoading.value) {
       void loadUsers(userOffset.value, true)
+    } else if (activeSection.value === 'rewards') {
+      void refreshRewardPanel()
     }
   }, 30_000)
 })
@@ -490,7 +654,7 @@ onUnmounted(() => {
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'staff' }" :aria-current="activeSection === 'staff' ? 'page' : undefined" @click="activeSection = 'staff'"><span>03</span> Staff access</button>
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'invites' }" :aria-current="activeSection === 'invites' ? 'page' : undefined" @click="openInviteSection"><span>04</span> Invite leaderboard</button>
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'users' }" :aria-current="activeSection === 'users' ? 'page' : undefined" @click="openUserSection('users')"><span>05</span> User directory</button>
-        <button type="button" :class="{ active: activeSection === 'rewards' }" :aria-current="activeSection === 'rewards' ? 'page' : undefined" @click="activeSection = 'rewards'"><span>06</span> SHIBA RUG CHECKER points</button>
+        <button type="button" :class="{ active: activeSection === 'rewards' }" :aria-current="activeSection === 'rewards' ? 'page' : undefined" @click="openRewardsSection"><span>06</span> SHIBA RUG CHECKER points</button>
       </nav>
 
       <section v-if="activeSection === 'rewards'" class="admin-theme-panel" aria-labelledby="admin-rewards-title">
@@ -502,6 +666,75 @@ onUnmounted(() => {
           <div><span>AVAILABLE TO AWARD</span><strong>{{ rewardRemaining.toLocaleString() }}</strong></div>
           <div><span>POINTS DISTRIBUTED</span><strong>{{ (rewardSupply - rewardRemaining).toLocaleString() }}</strong></div>
         </div>
+        <p v-if="rewardPoolError" class="admin-message admin-error admin-pool-error" role="alert">{{ rewardPoolError }}</p>
+        <section v-if="role === 'owner'" class="admin-point-award" aria-labelledby="admin-point-award-title">
+          <div class="admin-section-head"><div><span>OWNER ONLY · ACCOUNT CREDIT</span><h2 id="admin-point-award-title">Grant points to a user</h2></div></div>
+          <p class="admin-staff-note">Enter the user’s exact username. Each grant is deducted from the available supply and permanently recorded with your admin account and reason.</p>
+          <form class="admin-event-form admin-point-award-form" @submit.prevent="awardPointsToUser">
+            <label for="point-award-username">Username<input id="point-award-username" v-model="pointAwardForm.username" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]{3,24}" autocomplete="off" required placeholder="Exact username, without @" @input="resetPointAwardRequest" /></label>
+            <label for="point-award-points">Points to grant<input id="point-award-points" v-model.number="pointAwardForm.points" type="number" min="1" max="100000" step="1" required @input="resetPointAwardRequest" /></label>
+            <label for="point-award-reason">Reason for this grant<textarea id="point-award-reason" v-model="pointAwardForm.note" maxlength="300" rows="3" required placeholder="For example: Community event winner" @input="resetPointAwardRequest" /></label>
+            <p v-if="pointAwardError" class="admin-message admin-error" role="alert">{{ pointAwardError }}</p>
+            <p v-else-if="pointAwardNotice" class="admin-message admin-notice" role="status">{{ pointAwardNotice }}</p>
+            <button type="submit" class="admin-primary admin-save" :disabled="pointAwardSaving || !databaseReady">{{ pointAwardSaving ? 'RECORDING AWARD…' : 'AWARD POINTS' }}</button>
+          </form>
+        </section>
+        <section v-if="role === 'owner'" class="admin-point-history" aria-labelledby="admin-point-history-title">
+          <div class="admin-section-head">
+            <div><span>IMMUTABLE ADMIN AUDIT TRAIL</span><h2 id="admin-point-history-title">Recent manual awards</h2></div>
+            <button type="button" class="admin-primary" :disabled="awardHistoryLoading" @click="loadAdminPointAwards">{{ awardHistoryLoading ? 'LOADING…' : 'REFRESH HISTORY' }}</button>
+          </div>
+          <p v-if="awardHistoryError" class="admin-message admin-error" role="alert">{{ awardHistoryError }}</p>
+          <div class="admin-user-table-wrap">
+            <table class="admin-user-table admin-point-history-table">
+              <thead><tr><th>User</th><th>Points</th><th>Reason</th><th>Admin</th><th>Recorded</th></tr></thead>
+              <tbody>
+                <tr v-for="award in adminPointAwards" :key="award.id">
+                  <td><strong>@{{ award.username }}</strong><small>{{ award.identityKey }}</small></td>
+                  <td><strong>+{{ award.points.toLocaleString() }}</strong></td>
+                  <td>{{ award.note }}</td>
+                  <td><small>{{ award.adminIdentityKey }}</small></td>
+                  <td>{{ new Date(award.createdAt).toLocaleString() }}</td>
+                </tr>
+                <tr v-if="!awardHistoryLoading && adminPointAwards.length === 0"><td colspan="5" class="admin-empty">No manual points awards have been recorded.</td></tr>
+                <tr v-if="awardHistoryLoading && adminPointAwards.length === 0"><td colspan="5" class="admin-empty">Loading award history…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section v-if="role === 'owner'" class="admin-game-controls" aria-labelledby="admin-game-controls-title">
+          <div class="admin-section-head">
+            <div><span>OWNER ONLY · SERVER-SETTLED GAMES</span><h2 id="admin-game-controls-title">Game odds & daily limits</h2></div>
+            <button type="button" class="admin-primary" :disabled="gameConfigLoading || Boolean(gameConfigSavingId)" @click="loadAdminGameConfigs">{{ gameConfigLoading ? 'LOADING…' : 'REFRESH CONTROLS' }}</button>
+          </div>
+          <p class="admin-staff-note">Configure each game’s wager range, prize odds, daily winner limit, and daily payout limit. Wagers are only accepted when the highest possible prize fits the remaining daily limit and pool. Multipliers are capped at 2× normal, 3× mini, and 5× mega, with expected payouts capped at 95%.</p>
+          <p v-if="gameConfigError" class="admin-message admin-error" role="alert">{{ gameConfigError }}</p>
+          <p v-else-if="gameConfigNotice" class="admin-message admin-notice" role="status">{{ gameConfigNotice }}</p>
+          <p v-if="gameConfigLoading && adminGameConfigs.length === 0" class="admin-empty">Loading game controls…</p>
+          <form v-for="game in adminGameConfigs" :key="game.id" class="admin-game-config" @submit.prevent="saveGameConfig(game)">
+            <div class="admin-game-config-head">
+              <div><span>{{ game.id.toUpperCase() }}</span><strong>{{ game.name }}</strong><small>Today: {{ game.todayWinners.toLocaleString() }} / {{ game.dailyWinnerCap.toLocaleString() }} winners · {{ game.todayPaid.toLocaleString() }} / {{ game.dailyPayoutCap.toLocaleString() }} points paid</small></div>
+              <label class="admin-game-toggle"><input v-model="game.active" type="checkbox" /> {{ game.active ? 'OPEN' : 'PAUSED' }}</label>
+            </div>
+            <div class="admin-game-config-grid">
+              <label>Minimum wager<input v-model.number="game.minBet" type="number" min="1" max="100000" step="1" required /></label>
+              <label>Maximum wager<input v-model.number="game.maxBet" type="number" min="1" max="100000" step="1" required /></label>
+              <label>Normal odds (%)<input v-model.number="game.normalChance" type="number" min="0" max="100" step="0.1" required /></label>
+              <label>Normal payout (×)<input v-model.number="game.normalMultiplier" type="number" min="1" max="2" step="1" required /></label>
+              <label>Mini jackpot odds (%)<input v-model.number="game.miniJackpotChance" type="number" min="0" max="100" step="0.1" required /></label>
+              <label>Mini jackpot payout (×)<input v-model.number="game.miniJackpotMultiplier" type="number" min="1" max="3" step="1" required /></label>
+              <label>Mega jackpot odds (%)<input v-model.number="game.jackpotChance" type="number" min="0" max="100" step="0.1" required /></label>
+              <label>Mega jackpot payout (×)<input v-model.number="game.jackpotMultiplier" type="number" min="1" max="5" step="1" required /></label>
+              <label>Max unique winners / day<input v-model.number="game.dailyWinnerCap" type="number" min="0" max="100000" step="1" required /></label>
+              <label>Max points paid / day<input v-model.number="game.dailyPayoutCap" type="number" min="0" max="17000000" step="1" required /></label>
+            </div>
+            <div class="admin-game-config-foot">
+              <small>Combined prize odds: {{ (game.normalChance + game.miniJackpotChance + game.jackpotChance).toFixed(1) }}% · expected payout: {{ (game.normalChance * game.normalMultiplier + game.miniJackpotChance * game.miniJackpotMultiplier + game.jackpotChance * game.jackpotMultiplier).toFixed(1) }}% / 95% max · default wager: 10–1,000 points</small>
+              <button type="submit" class="admin-primary" :disabled="Boolean(gameConfigSavingId) || gameConfigLoading">{{ gameConfigSavingId === game.id ? 'SAVING…' : 'SAVE GAME SETTINGS' }}</button>
+            </div>
+          </form>
+          <p v-if="!gameConfigLoading && adminGameConfigs.length === 0 && !gameConfigError" class="admin-empty">No game settings are available.</p>
+        </section>
         <form class="admin-event-form admin-reward-form" @submit.prevent="createRewardTask">
           <div class="admin-section-head"><div><span>{{ editingRewardTaskId ? 'UPDATE MISSION' : 'CREATE MISSION' }}</span><h2>{{ editingRewardTaskId ? 'Edit task' : 'New task' }}</h2></div><button v-if="editingRewardTaskId" type="button" class="admin-cancel" @click="cancelRewardTaskEdit">CANCEL</button></div>
           <label>Task title<input v-model="rewardTaskForm.title" maxlength="120" required placeholder="Follow SHIBA RUG CHECKER" /></label>
@@ -694,6 +927,26 @@ onUnmounted(() => {
 .admin-reward-supply div { display: grid; gap: 5px; padding: 14px; border: 1px solid #d7ddce; background: #f6f8f3; }
 .admin-reward-supply span { color: #74806c; font-size: 8px; font-weight: 800; letter-spacing: .08em; }
 .admin-reward-supply strong { color: #35442f; font-size: 18px; }
+.admin-point-award,.admin-point-history { margin: 14px; border: 1px solid #dce0d7; background: #fff; }
+.admin-point-award-form { margin-top: 0; border: 0; }
+.admin-point-history-table { min-width: 760px; }
+.admin-point-history-table td:nth-child(3) { min-width: 170px; max-width: 280px; overflow-wrap: anywhere; }
+.admin-point-history-table td:nth-child(2) strong { color: #56743d; }
+.admin-game-controls { display: grid; gap: 10px; margin: 14px; border: 1px solid #dce0d7; background: #fff; }
+.admin-game-config { margin: 0 12px; border: 1px solid #dce0d7; background: #f9faf7; }
+.admin-game-config-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border-bottom: 1px solid #e6e9e2; }
+.admin-game-config-head > div { display: grid; gap: 4px; }
+.admin-game-config-head > div > span { color: #7d8872; font: 7px 'DM Mono', monospace; letter-spacing: .08em; }
+.admin-game-config-head strong { color: #30382e; font: 700 12px Manrope, sans-serif; }
+.admin-game-config-head small { color: #788172; font-size: 8px; line-height: 1.4; }
+.admin-game-toggle { display: inline-flex; align-items: center; gap: 6px; color: #5a7043; font: 800 8px 'DM Mono', monospace; cursor: pointer; }
+.admin-game-toggle input { accent-color: #708943; }
+.admin-game-config-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; padding: 11px 12px; }
+.admin-game-config-grid label { display: grid; min-width: 0; gap: 5px; color: #5d6757; font: 7px 'DM Mono', monospace; }
+.admin-game-config-grid input { width: 100%; min-width: 0; height: 32px; padding: 0 7px; border: 1px solid #dce0d7; outline: 0; background: #fff; color: #313a2f; font: 10px 'DM Sans', sans-serif; }
+.admin-game-config-grid input:focus { border-color: #859743; box-shadow: 0 0 0 2px rgb(219 244 106 / 24%); }
+.admin-game-config-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px 11px; }
+.admin-game-config-foot small { color: #7d8579; font-size: 8px; line-height: 1.4; }
 .admin-reward-form { margin-top: 14px; }
 .admin-reward-submissions { display: grid; gap: 8px; margin: 14px; }
 .admin-reward-submission { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; padding: 12px; border: 1px solid #d8ddd2; background: #f8faf5; }
@@ -751,6 +1004,7 @@ onUnmounted(() => {
 .admin-content-page { max-width: 1160px; margin: 0 auto; padding: 37px 0 24px; }.admin-content-head { display: flex; align-items: end; justify-content: space-between; gap: 18px; padding-bottom: 22px; border-bottom: 1px solid #d9ddd4; }.admin-content-eyebrow { display: flex; align-items: center; gap: 8px; color: #737c6f; font-family: 'DM Mono', monospace; font-size: 8px; letter-spacing: .9px; }.admin-content-eyebrow > span { width: 8px; height: 8px; border-radius: 50%; background: #d9ef6e; }.admin-content-eyebrow b { color: #adb3a8; font-weight: 400; }.admin-content-head h1 { margin-top: 12px; color: #20261e; font-family: Manrope, sans-serif; font-size: 34px; font-weight: 800; }.admin-content-head h1 em { color: #879744; font-style: normal; }.admin-content-head p { margin-top: 7px; color: #7d8579; font-size: 10px; }.admin-refresh { width: 32px; height: 32px; border: 1px solid #dce0d7; background: #fff; color: #606b5a; font-size: 17px; }.admin-content-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); gap: 16px; margin-top: 18px; align-items: start; }.admin-event-list,.admin-event-form,.admin-staff-section,.admin-theme-panel { min-width: 0; border: 1px solid #dce0d7; background: #fff; }.admin-section-head { display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-bottom: 1px solid #e5e8e1; }.admin-section-head > div > span { color: #81897d; font-family: 'DM Mono', monospace; font-size: 7px; letter-spacing: .6px; }.admin-section-head h2 { margin-top: 4px; color: #30382e; font-family: Manrope, sans-serif; font-size: 14px; }.admin-section-head h2 small { margin-left: 5px; color: #828a7e; font: 9px 'DM Mono', monospace; }.admin-primary { min-height: 31px; padding: 0 10px; background: #273126; color: #f4f6ed; font: 8px 'DM Mono', monospace; }.admin-primary:hover { background: #394734; }.admin-primary:disabled { opacity: .6; }.admin-event-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 11px 13px; border-bottom: 1px solid #eef0eb; }.admin-event-row:last-of-type { border-bottom: 0; }.admin-event-row > img,.admin-event-placeholder { display: grid; width: 54px; height: 54px; place-items: center; background: #edf2df; color: #607149; object-fit: cover; font: 11px Manrope, sans-serif; }.admin-event-copy { display: grid; min-width: 0; gap: 4px; }.admin-event-copy > span { color: #81897d; font: 7px 'DM Mono', monospace; }.admin-event-copy > strong { overflow: hidden; color: #30382e; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }.admin-event-copy > small { display: -webkit-box; overflow: hidden; color: #828a7e; font-size: 8px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }.admin-row-actions { display: flex; gap: 5px; }.admin-row-actions button,.admin-cancel { min-height: 27px; padding: 0 7px; border: 1px solid #dce0d7; background: #fff; color: #56604f; font: 7px 'DM Mono', monospace; }.admin-row-actions .admin-delete,.admin-staff-row .admin-delete { color: #9b473d; }.admin-empty { padding: 24px 16px; color: #848b80; font-size: 9px; }.admin-event-form { display: grid; gap: 12px; padding-bottom: 14px; scroll-margin-top: 20px; }.admin-event-form > label,.admin-form-pair label { display: grid; gap: 5px; padding: 0 14px; color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-event-form input,.admin-event-form textarea,.admin-staff-form input { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #dce0d7; outline: 0; background: #fbfcf9; color: #313a2f; font: 10px 'DM Sans', sans-serif; }.admin-event-form textarea { resize: vertical; line-height: 1.5; }.admin-event-form input:focus,.admin-event-form textarea:focus,.admin-staff-form input:focus { border-color: #859743; box-shadow: 0 0 0 2px rgb(219 244 106 / 24%); }.admin-event-form label > small { color: #8a9186; font: 8px 'DM Sans', sans-serif; }.admin-form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }.admin-image-preview { width: calc(100% - 28px); max-height: 150px; justify-self: center; object-fit: cover; }.admin-save { margin: 0 14px; }.admin-message { display: grid; gap: 5px; margin-top: 12px; padding: 11px 13px; font-size: 9px; }.admin-error { border: 1px solid #e7c7c0; background: #fbefec; color: #813a31; }.admin-error span { color: #8d5149; }.admin-notice { border: 1px solid #d3dfc4; background: #f2f7e9; color: #526943; }.admin-loading { display: flex; align-items: center; gap: 10px; padding: 25px 0; color: #6f786a; font-size: 10px; }.admin-staff-section { margin-top: 16px; }.admin-staff-note { padding: 11px 14px 0; color: #7d8579; font-size: 9px; line-height: 1.5; }.admin-staff-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 12px 14px; }.admin-staff-form label { grid-column: 1 / -1; color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-staff-form input { height: 33px; }.admin-staff-row { display: grid; grid-template-columns: minmax(0, 1fr) 60px auto; align-items: center; gap: 12px; padding: 9px 14px; border-top: 1px solid #eef0eb; }.admin-staff-row code { overflow: hidden; color: #56604f; font-size: 9px; text-overflow: ellipsis; }.admin-staff-row > small { color: #7d8579; font: 7px 'DM Mono', monospace; }.admin-staff-row .admin-row-actions { min-height: 27px; border: 1px solid #dce0d7; background: #fff; color: #9b473d; font: 7px 'DM Mono', monospace; }
 .admin-users-section { margin-top: 16px; border: 1px solid #dce0d7; background: #fff; }.admin-user-search { display: flex; align-items: end; gap: 8px; padding: 12px 14px; }.admin-user-search label { display: grid; flex: 1; gap: 5px; color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-user-search input,.admin-ban-dialog textarea { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #dce0d7; outline: 0; background: #fbfcf9; color: #313a2f; font: 10px 'DM Sans', sans-serif; }.admin-user-search input:focus,.admin-ban-dialog textarea:focus { border-color: #859743; box-shadow: 0 0 0 2px rgb(219 244 106 / 24%); }.admin-user-table-wrap { overflow-x: auto; }.admin-user-table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; }.admin-user-table th { padding: 9px 12px; background: #f5f7f2; color: #798273; font: 7px 'DM Mono', monospace; letter-spacing: .04em; text-transform: uppercase; }.admin-user-table td { padding: 11px 12px; border-top: 1px solid #eef0eb; color: #4a5444; font-size: 9px; vertical-align: top; }.admin-user-table td:first-child { max-width: 260px; }.admin-user-table td > strong,.admin-user-table td > small { display: block; overflow-wrap: anywhere; }.admin-user-table td > strong { color: #30382e; font-size: 9px; }.admin-user-table td > small { margin-top: 4px; color: #848b80; font: 7px 'DM Mono', monospace; }.admin-user-table .admin-empty { text-align: center; }.admin-user-status { display: inline-flex; padding: 4px 6px; border-radius: 20px; font: 7px 'DM Mono', monospace; }.admin-user-status.active { background: #edf4e5; color: #54713e; }.admin-user-status.banned { background: #f9e9e6; color: #9b473d; }.admin-user-table td > .admin-user-reason { max-width: 240px; color: #9b473d; font: 8px 'DM Sans', sans-serif; line-height: 1.4; }.admin-user-action { min-height: 28px; padding: 0 9px; border: 1px solid #dce0d7; background: #fff; font: 7px 'DM Mono', monospace; cursor: pointer; }.admin-user-action:disabled { cursor: wait; opacity: .6; }.admin-user-ban { border-color: #e3c2bd; background: #fbefec; color: #973f35; }.admin-user-unban { border-color: #d3dfc4; background: #f2f7e9; color: #526943; }.admin-user-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid #eef0eb; color: #7d8579; font-size: 8px; }.admin-user-pagination > div { display: flex; gap: 7px; }.admin-user-pagination button:disabled,.admin-ban-actions button:disabled { cursor: not-allowed; opacity: .5; }.admin-ban-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(17 22 17 / 62%); }.admin-ban-dialog { display: grid; width: min(100%, 440px); gap: 10px; padding: 20px; border: 1px solid #dce0d7; background: #fff; box-shadow: 0 18px 60px rgb(0 0 0 / 24%); }.admin-ban-dialog > span { color: #9b473d; font: 8px 'DM Mono', monospace; letter-spacing: .08em; }.admin-ban-dialog h3 { color: #30382e; font: 700 18px Manrope, sans-serif; }.admin-ban-dialog p { color: #70796d; font-size: 10px; line-height: 1.5; }.admin-ban-dialog label { color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-ban-dialog textarea { resize: vertical; }.admin-ban-dialog > small { color: #848b80; font-size: 8px; text-align: right; }.admin-ban-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 @media (max-width: 900px) { .admin-content-layout { grid-template-columns: 1fr; } }
-@media (max-width: 650px) { .admin-content-page { padding-top: 24px; }.admin-content-head h1 { font-size: 27px; }.admin-content-head p { max-width: 270px; line-height: 1.5; }.admin-event-row { grid-template-columns: 42px minmax(0, 1fr); }.admin-event-row > img,.admin-event-placeholder { width: 42px; height: 42px; }.admin-event-row .admin-row-actions { grid-column: 2; }.admin-form-pair { grid-template-columns: 1fr; }.admin-staff-form { grid-template-columns: 1fr; }.admin-staff-form label { grid-column: 1; }.admin-staff-row { grid-template-columns: minmax(0, 1fr) auto; }.admin-staff-row > small { display: none; }.admin-staff-row .admin-row-actions { grid-column: 2; }.admin-user-search { align-items: stretch; flex-wrap: wrap; }.admin-user-search label { flex-basis: 100%; }.admin-user-search .admin-primary { flex: 1; }.admin-reward-submission { grid-template-columns: minmax(0, 1fr) auto; }.admin-reward-submission > div { grid-column: 1 / -1; }.admin-reward-submission > span { grid-column: 1 / -1; }.admin-reward-submission > button { width: 100%; }.admin-reward-supply { grid-template-columns: 1fr; }.admin-reward-task-list article { align-items: flex-start; flex-direction: column; }.admin-reward-task-side { width: 100%; flex-wrap: wrap; }.admin-reward-task-side button { flex: 1; } }
+@media (max-width: 900px) { .admin-game-config-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 650px) { .admin-content-page { padding-top: 24px; }.admin-content-head h1 { font-size: 27px; }.admin-content-head p { max-width: 270px; line-height: 1.5; }.admin-event-row { grid-template-columns: 42px minmax(0, 1fr); }.admin-event-row > img,.admin-event-placeholder { width: 42px; height: 42px; }.admin-event-row .admin-row-actions { grid-column: 2; }.admin-form-pair { grid-template-columns: 1fr; }.admin-staff-form { grid-template-columns: 1fr; }.admin-staff-form label { grid-column: 1; }.admin-staff-row { grid-template-columns: minmax(0, 1fr) auto; }.admin-staff-row > small { display: none; }.admin-staff-row .admin-row-actions { grid-column: 2; }.admin-user-search { align-items: stretch; flex-wrap: wrap; }.admin-user-search label { flex-basis: 100%; }.admin-user-search .admin-primary { flex: 1; }.admin-reward-submission { grid-template-columns: minmax(0, 1fr) auto; }.admin-reward-submission > div { grid-column: 1 / -1; }.admin-reward-submission > span { grid-column: 1 / -1; }.admin-reward-submission > button { width: 100%; }.admin-reward-supply { grid-template-columns: 1fr; }.admin-reward-task-list article { align-items: flex-start; flex-direction: column; }.admin-reward-task-side { width: 100%; flex-wrap: wrap; }.admin-reward-task-side button { flex: 1; }.admin-point-award,.admin-point-history,.admin-game-controls { margin: 10px; }.admin-point-award-form .admin-save { margin: 0 14px; }.admin-point-history .admin-section-head,.admin-game-controls > .admin-section-head { align-items: flex-start; flex-direction: column; }.admin-point-history .admin-primary,.admin-game-controls > .admin-section-head .admin-primary { width: 100%; }.admin-game-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.admin-game-config-foot { align-items: flex-start; flex-direction: column; }.admin-game-config-foot .admin-primary { width: 100%; } }
 @media (max-width: 540px) { .admin-theme-options { grid-template-columns: 1fr; }.admin-theme-panel > .admin-section-head { align-items: flex-start; flex-direction: column; }.admin-theme-panel > .admin-section-head .admin-primary { width: 100%; } }
 </style>

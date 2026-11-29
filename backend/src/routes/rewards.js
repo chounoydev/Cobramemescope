@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { pool, query } from '../db.js'
 import { requireAuth } from '../middleware/auth.js'
-import { claimDailyLogin, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
+import { awardCobraPoints, claimDailyLogin, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
 import { ensureUserProfileAvatarColumn } from '../services/userProfileAvatars.js'
 
 const router = Router()
@@ -44,6 +44,32 @@ router.post('/daily-login/claim', requireAuth, async (request, response, next) =
   }
 })
 
+router.post('/app-download/claim', requireAuth, async (request, response, next) => {
+  const identityKey = String(request.user.id)
+  const reasonKey = `app-download:${identityKey}`
+  try {
+    const reward = await awardCobraPoints(identityKey, 300, 'App download bonus', reasonKey)
+    if (!reward) {
+      const existing = await query(
+        'SELECT EXISTS (SELECT 1 FROM cobra_point_ledger WHERE reason_key = $1) AS already_claimed',
+        [reasonKey],
+      )
+      if (!existing.rows[0]?.already_claimed) {
+        return response.status(409).json({ error: 'The app download bonus is temporarily unavailable.' })
+      }
+    }
+
+    response.set('Cache-Control', 'private, no-store')
+    response.json({
+      awarded: reward ? Number(reward.awarded) : 0,
+      alreadyClaimed: !reward,
+      totalPoints: await getCobraPoints(identityKey),
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.get('/leaderboard', requireAuth, async (request, response, next) => {
   const parsedLimit = Number.parseInt(String(request.query.limit || '50'), 10)
   const parsedOffset = Number.parseInt(String(request.query.offset || '0'), 10)
@@ -59,7 +85,11 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
     const result = await query(
       `WITH point_balances AS (
          SELECT identity_key, SUM(amount)::BIGINT AS points
-         FROM cobra_point_ledger
+         FROM (
+           SELECT identity_key, amount FROM cobra_point_ledger
+           UNION ALL
+           SELECT identity_key, amount FROM cobra_game_transactions
+         ) AS point_entries
          GROUP BY identity_key
          HAVING SUM(amount) > 0
        ),

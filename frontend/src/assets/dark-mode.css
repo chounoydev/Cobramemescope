@@ -2809,6 +2809,10 @@
 :root.dark-mode .admin-event-form,
 :root.dark-mode .admin-staff-section,
 :root.dark-mode .admin-theme-panel,
+:root.dark-mode .admin-point-award,
+:root.dark-mode .admin-point-history,
+:root.dark-mode .admin-game-controls,
+:root.dark-mode .admin-game-config,
 :root.dark-mode .owner-data-panel,
 :root.dark-mode .owner-metrics,
 :root.dark-mode .owner-activity-summary,
@@ -2905,6 +2909,7 @@
 :root.dark-mode .admin-event-row,
 :root.dark-mode .admin-staff-row,
 :root.dark-mode .admin-section-head,
+:root.dark-mode .admin-game-config-head,
 :root.dark-mode .owner-panel-head,
 :root.dark-mode .owner-activity-summary > div {
   border-color: #303d31;
@@ -2918,6 +2923,7 @@
 :root.dark-mode .admin-staff-form input,
 :root.dark-mode .admin-event-form input,
 :root.dark-mode .admin-event-form textarea,
+:root.dark-mode .admin-game-config-grid input,
 :root.dark-mode .owner-login-grid article,
 :root.dark-mode .owner-auth-methods article,
 :root.dark-mode .donor-table th,
@@ -3001,6 +3007,9 @@
 }
 
 :root.dark-mode .admin-user-search label,
+:root.dark-mode .admin-point-award .admin-staff-note,
+:root.dark-mode .admin-game-config-grid label,
+:root.dark-mode .admin-game-config-foot small,
 :root.dark-mode .admin-user-table td {
   color: #b7c2b1;
 }

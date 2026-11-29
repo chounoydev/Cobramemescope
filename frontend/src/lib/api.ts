@@ -173,6 +173,48 @@ export type AdminUser = {
   invitedCount: number
 }
 
+export type AdminPointAward = {
+  id: string
+  identityKey: string
+  username: string
+  points: number
+  note: string
+  adminIdentityKey: string
+  createdAt: string
+}
+
+export type CobraGameId = 'wheel' | 'dice' | 'slots' | 'scratch' | 'cards'
+export type CobraGameOutcome = 'loss' | 'normal' | 'mini_jackpot' | 'jackpot'
+export type CobraGameSuppressedReason = 'daily_winner_cap' | 'daily_payout_cap' | 'point_pool' | null
+
+export type CobraGameConfig = {
+  id: CobraGameId
+  name: string
+  active: boolean
+  minBet: number
+  maxBet: number
+  normalChance: number
+  normalMultiplier: number
+  miniJackpotChance: number
+  miniJackpotMultiplier: number
+  jackpotChance: number
+  jackpotMultiplier: number
+  dailyWinnerCap: number
+  dailyPayoutCap: number
+  todayWinners: number
+  todayPaid: number
+}
+
+export type CobraGamePlay = {
+  id: string
+  gameId: CobraGameId
+  wager: number
+  outcome: CobraGameOutcome
+  payout: number
+  suppressedReason: CobraGameSuppressedReason
+  createdAt: string
+}
+
 export type AdminChatMessage = {
   id: string
   senderIdentityKey?: string
@@ -681,6 +723,153 @@ export async function fetchAdminInviteLeaderboard(token: string, search: string,
   return { leaders: payload.leaders, total: payload.total, limit: payload.limit, offset: payload.offset }
 }
 
+export async function fetchAdminPointAwards(token: string): Promise<AdminPointAward[]> {
+  const payload = await adminRequest<{ awards?: AdminPointAward[] }>(token, '/api/admin/rewards/awards')
+  if (!Array.isArray(payload.awards)) throw new Error('The points award history was not returned.')
+  return payload.awards
+}
+
+export async function fetchAdminGameConfigs(token: string): Promise<CobraGameConfig[]> {
+  const payload = await adminRequest<{ games?: CobraGameConfig[] }>(token, '/api/admin/games')
+  if (!Array.isArray(payload.games) || !payload.games.every(isCobraGameConfig)) {
+    throw new Error('The games configuration was not returned.')
+  }
+  return payload.games
+}
+
+export async function saveAdminGameConfig(token: string, game: CobraGameConfig): Promise<CobraGameConfig> {
+  const payload = await adminRequest<{ game?: CobraGameConfig }>(token, `/api/admin/games/${encodeURIComponent(game.id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(game),
+  })
+  if (!payload.game || !isCobraGameConfig(payload.game)) throw new Error('The saved game configuration was not returned.')
+  return payload.game
+}
+
+export async function awardAdminPoints(
+  token: string,
+  award: { username: string; points: number; note: string; requestId: string },
+): Promise<{ award: AdminPointAward; alreadyProcessed: boolean; totalPoints: number; remainingSupply: number }> {
+  const payload = await adminRequest<{
+    award?: AdminPointAward
+    alreadyProcessed?: boolean
+    totalPoints?: number
+    remainingSupply?: number
+  }>(token, '/api/admin/rewards/awards', {
+    method: 'POST',
+    body: JSON.stringify(award),
+  })
+  if (
+    !payload.award
+    || typeof payload.alreadyProcessed !== 'boolean'
+    || typeof payload.totalPoints !== 'number'
+    || typeof payload.remainingSupply !== 'number'
+  ) {
+    throw new Error('The points award result was incomplete.')
+  }
+  return {
+    award: payload.award,
+    alreadyProcessed: payload.alreadyProcessed,
+    totalPoints: payload.totalPoints,
+    remainingSupply: payload.remainingSupply,
+  }
+}
+
+function isCobraGameConfig(value: unknown): value is CobraGameConfig {
+  if (!value || typeof value !== 'object') return false
+  const game = value as Record<string, unknown>
+  return ['wheel', 'dice', 'slots', 'scratch', 'cards'].includes(String(game.id))
+    && typeof game.name === 'string'
+    && typeof game.active === 'boolean'
+    && typeof game.minBet === 'number'
+    && typeof game.maxBet === 'number'
+    && typeof game.normalChance === 'number'
+    && typeof game.normalMultiplier === 'number'
+    && game.normalMultiplier >= 1 && game.normalMultiplier <= 2
+    && typeof game.miniJackpotChance === 'number'
+    && typeof game.miniJackpotMultiplier === 'number'
+    && game.miniJackpotMultiplier >= 1 && game.miniJackpotMultiplier <= 3
+    && typeof game.jackpotChance === 'number'
+    && typeof game.jackpotMultiplier === 'number'
+    && game.jackpotMultiplier >= 1 && game.jackpotMultiplier <= 5
+    && typeof game.dailyWinnerCap === 'number'
+    && typeof game.dailyPayoutCap === 'number'
+    && typeof game.todayWinners === 'number'
+    && typeof game.todayPaid === 'number'
+}
+
+function isCobraGamePlay(value: unknown): value is CobraGamePlay {
+  if (!value || typeof value !== 'object') return false
+  const play = value as Record<string, unknown>
+  return typeof play.id === 'string'
+    && ['wheel', 'dice', 'slots', 'scratch', 'cards'].includes(String(play.gameId))
+    && typeof play.wager === 'number'
+    && ['loss', 'normal', 'mini_jackpot', 'jackpot'].includes(String(play.outcome))
+    && typeof play.payout === 'number'
+    && (play.suppressedReason === null
+      || ['daily_winner_cap', 'daily_payout_cap', 'point_pool'].includes(String(play.suppressedReason)))
+    && typeof play.createdAt === 'string'
+}
+
+export async function fetchCobraGames(token: string): Promise<{ games: CobraGameConfig[]; totalPoints: number; poolRemaining: number }> {
+  const response = await fetch(`${apiBaseUrl}/api/games`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  const payload = await readApiResponse<{
+    games?: CobraGameConfig[]
+    totalPoints?: number
+    poolRemaining?: number
+    error?: string
+  }>(response, 'Could not load the games.')
+  if (
+    !response.ok
+    || !Array.isArray(payload.games)
+    || !payload.games.every(isCobraGameConfig)
+    || typeof payload.totalPoints !== 'number'
+    || typeof payload.poolRemaining !== 'number'
+  ) {
+    throw new Error(payload.error || 'Could not load the games.')
+  }
+  return { games: payload.games, totalPoints: payload.totalPoints, poolRemaining: payload.poolRemaining }
+}
+
+export async function playCobraGame(
+  token: string,
+  gameId: CobraGameId,
+  wager: number,
+  requestId: string,
+): Promise<{ play: CobraGamePlay; totalPoints: number; poolRemaining: number; game: CobraGameConfig | null }> {
+  const response = await fetch(`${apiBaseUrl}/api/games/${gameId}/play`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ wager, requestId }),
+  })
+  const payload = await readApiResponse<{
+    play?: CobraGamePlay
+    totalPoints?: number
+    poolRemaining?: number
+    game?: CobraGameConfig | null
+    error?: string
+  }>(response, 'Could not play this game.')
+  if (
+    !response.ok
+    || !payload.play
+    || !isCobraGamePlay(payload.play)
+    || typeof payload.totalPoints !== 'number'
+    || typeof payload.poolRemaining !== 'number'
+    || (payload.game !== null && (!payload.game || !isCobraGameConfig(payload.game)))
+  ) {
+    throw new Error(payload.error || 'Could not play this game.')
+  }
+  return {
+    play: payload.play,
+    totalPoints: payload.totalPoints,
+    poolRemaining: payload.poolRemaining,
+    game: payload.game ?? null,
+  }
+}
+
 export function banAdminUser(token: string, identityKey: string, reason: string): Promise<Pick<AdminUser, 'identityKey' | 'bannedAt' | 'banReason'>> {
   return adminRequest(token, `/api/admin/users/${encodeURIComponent(identityKey)}/ban`, {
     method: 'PUT',
@@ -841,6 +1030,30 @@ export async function fetchDailyLoginReward(token: string): Promise<DailyLoginRe
   const payload = await readApiResponse<DailyLoginReward & { error?: string }>(response, 'Could not load daily login rewards.')
   if (!response.ok) throw new Error(payload.error || 'Could not load daily login rewards.')
   return payload
+}
+
+export async function claimAppDownloadReward(token: string): Promise<{ awarded: number; alreadyClaimed: boolean; totalPoints: number }> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/app-download/claim`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const payload = await readApiResponse<{ awarded?: number; alreadyClaimed?: boolean; totalPoints?: number; error?: string }>(
+    response,
+    'Could not claim the app download reward.',
+  )
+  if (
+    !response.ok
+    || typeof payload.awarded !== 'number'
+    || typeof payload.alreadyClaimed !== 'boolean'
+    || typeof payload.totalPoints !== 'number'
+  ) {
+    throw new Error(payload.error || 'Could not claim the app download reward.')
+  }
+  return {
+    awarded: payload.awarded,
+    alreadyClaimed: payload.alreadyClaimed,
+    totalPoints: payload.totalPoints,
+  }
 }
 
 export async function fetchRewardsLeaderboard(token: string, limit = 10, offset = 0, sort: RewardsLeaderboardSort = 'points'): Promise<RewardsLeaderboardPage> {

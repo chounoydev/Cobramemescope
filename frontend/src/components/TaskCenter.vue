@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   claimDailyLoginReward,
   completeCobraTask,
@@ -149,7 +149,15 @@ async function submitTaskProof(task: CobraTask) {
   }
 }
 
-onMounted(load)
+function refreshAfterReward() {
+  void load()
+}
+
+onMounted(() => {
+  window.addEventListener('cobra:points-updated', refreshAfterReward)
+  void load()
+})
+onBeforeUnmount(() => window.removeEventListener('cobra:points-updated', refreshAfterReward))
 watch(() => props.token, load)
 </script>
 

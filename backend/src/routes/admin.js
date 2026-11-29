@@ -9,6 +9,7 @@ import { getDonorDashboard } from '../services/donorActivity.js'
 import { addStaffWallet, deleteLandingEvent, deleteStaffWallet, listLandingEvents, listStaffWallets, saveLandingEvent, saveLandingEventImage } from '../services/landingContent.js'
 import { saveSeasonalTheme, seasonalThemes } from '../services/siteTheme.js'
 import { awardCobraPoints, COBRA_POINTS_SUPPLY, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
+import { listCobraGameConfigs } from '../services/cobraGames.js'
 
 const router = Router()
 const dashboardLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
@@ -17,6 +18,29 @@ const eventImageUpload = express.raw({ type: [...eventImageTypes], limit: '5mb' 
 const adminChatAttachmentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'text/plain', 'text/csv'])
 const adminChatAttachmentUpload = express.raw({ type: [...adminChatAttachmentTypes], limit: '8mb' })
 const adminChatLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false })
+const adminPointAwardFields = `
+  id::TEXT AS id, recipient_identity_key, recipient_username, amount,
+  note, admin_identity_key, created_at
+`
+
+function mapAdminPointAward(row) {
+  return {
+    id: String(row.id),
+    identityKey: row.recipient_identity_key,
+    username: row.recipient_username,
+    points: Number(row.amount),
+    note: row.note,
+    adminIdentityKey: row.admin_identity_key,
+    createdAt: row.created_at,
+  }
+}
+
+function percentToBasisPoints(value) {
+  const percentage = Number(value)
+  if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) return null
+  const basisPoints = Math.round(percentage * 100)
+  return Math.abs(basisPoints / 100 - percentage) < 0.000001 ? basisPoints : null
+}
 
 router.get('/rewards', requireOwnerOrStaffWalletAuth, async (_request, response, next) => {
   try {
@@ -29,6 +53,235 @@ router.get('/rewards', requireOwnerOrStaffWalletAuth, async (_request, response,
       tasks: tasks.rows.map((task) => ({ ...task, points: Number(task.points) })),
     })
   } catch (error) { next(error) }
+})
+
+router.get('/games', requireOwnerWalletAuth, async (_request, response, next) => {
+  try {
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ games: await listCobraGameConfigs() })
+  } catch (error) { next(error) }
+})
+
+router.put('/games/:gameId', requireOwnerWalletAuth, async (request, response, next) => {
+  const gameId = String(request.params.gameId || '')
+  const active = request.body?.active
+  const minBet = Number(request.body?.minBet)
+  const maxBet = Number(request.body?.maxBet)
+  const normalChance = percentToBasisPoints(request.body?.normalChance)
+  const normalMultiplier = Number(request.body?.normalMultiplier)
+  const miniJackpotChance = percentToBasisPoints(request.body?.miniJackpotChance)
+  const miniJackpotMultiplier = Number(request.body?.miniJackpotMultiplier)
+  const jackpotChance = percentToBasisPoints(request.body?.jackpotChance)
+  const jackpotMultiplier = Number(request.body?.jackpotMultiplier)
+  const dailyWinnerCap = Number(request.body?.dailyWinnerCap)
+  const dailyPayoutCap = Number(request.body?.dailyPayoutCap)
+  const expectedPayoutBasisPoints = normalChance === null || miniJackpotChance === null || jackpotChance === null
+    ? Number.POSITIVE_INFINITY
+    : normalChance * normalMultiplier
+      + miniJackpotChance * miniJackpotMultiplier
+      + jackpotChance * jackpotMultiplier
+
+  if (
+    typeof active !== 'boolean'
+    || !Number.isSafeInteger(minBet) || minBet < 1 || minBet > 100000
+    || !Number.isSafeInteger(maxBet) || maxBet < minBet || maxBet > 100000
+    || normalChance === null
+    || !Number.isSafeInteger(normalMultiplier) || normalMultiplier < 1 || normalMultiplier > 2
+    || miniJackpotChance === null
+    || !Number.isSafeInteger(miniJackpotMultiplier) || miniJackpotMultiplier < 1 || miniJackpotMultiplier > 3
+    || jackpotChance === null
+    || !Number.isSafeInteger(jackpotMultiplier) || jackpotMultiplier < 1 || jackpotMultiplier > 5
+    || normalChance + miniJackpotChance + jackpotChance > 10000
+    || expectedPayoutBasisPoints > 9500
+    || !Number.isSafeInteger(dailyWinnerCap) || dailyWinnerCap < 0 || dailyWinnerCap > 100000
+    || !Number.isSafeInteger(dailyPayoutCap) || dailyPayoutCap < 0 || dailyPayoutCap > COBRA_POINTS_SUPPLY
+  ) {
+    return response.status(400).json({ error: 'Check the game limits and odds. Multipliers are capped at 2x, 3x, and 5x, and expected payouts cannot exceed 95%.' })
+  }
+
+  try {
+    await ensureRewardsTables()
+    const updated = await query(
+      `UPDATE cobra_game_config
+       SET active = $2, min_bet = $3, max_bet = $4,
+           normal_chance_bp = $5, normal_multiplier = $6,
+           mini_jackpot_chance_bp = $7, mini_jackpot_multiplier = $8,
+           jackpot_chance_bp = $9, jackpot_multiplier = $10,
+           daily_winner_cap = $11, daily_payout_cap = $12,
+           updated_at = NOW()
+       WHERE game_id = $1
+       RETURNING game_id`,
+      [
+        gameId, active, minBet, maxBet, normalChance, normalMultiplier,
+        miniJackpotChance, miniJackpotMultiplier, jackpotChance, jackpotMultiplier,
+        dailyWinnerCap, dailyPayoutCap,
+      ],
+    )
+    if (!updated.rowCount) return response.status(404).json({ error: 'Game configuration not found.' })
+    const game = (await listCobraGameConfigs()).find((entry) => entry.id === gameId)
+    if (!game) throw new Error('The saved game configuration could not be reloaded.')
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ game })
+  } catch (error) { next(error) }
+})
+
+router.get('/rewards/awards', requireOwnerWalletAuth, async (_request, response, next) => {
+  try {
+    await ensureRewardsTables()
+    const result = await query(
+      `SELECT ${adminPointAwardFields}
+       FROM cobra_admin_point_awards
+       ORDER BY created_at DESC, id DESC
+       LIMIT 50`,
+    )
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ awards: result.rows.map(mapAdminPointAward) })
+  } catch (error) { next(error) }
+})
+
+router.post('/rewards/awards', requireOwnerWalletAuth, async (request, response, next) => {
+  const username = String(request.body?.username || '').trim()
+  const points = Number(request.body?.points)
+  const note = String(request.body?.note || '').trim()
+  const requestId = String(request.body?.requestId || '').trim()
+  if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) {
+    return response.status(400).json({ error: 'Enter the user’s exact username (3–24 letters, numbers, or underscores).' })
+  }
+  if (!Number.isSafeInteger(points) || points < 1 || points > 100000) {
+    return response.status(400).json({ error: 'Enter a whole-number award from 1 to 100,000 points.' })
+  }
+  if (!note || note.length > 300) {
+    return response.status(400).json({ error: 'Enter an award reason of up to 300 characters.' })
+  }
+  if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(requestId)) {
+    return response.status(400).json({ error: 'The award request ID is invalid. Refresh and try again.' })
+  }
+
+  const reasonKey = `admin-award:${request.user.id}:${requestId}`
+  let client
+  let transactionStarted = false
+  try {
+    client = await pool.connect()
+    await ensureRewardsTables()
+    await client.query('BEGIN')
+    transactionStarted = true
+
+    const existing = await client.query(
+      `SELECT ${adminPointAwardFields}
+       FROM cobra_admin_point_awards
+       WHERE reason_key = $1
+       FOR UPDATE`,
+      [reasonKey],
+    )
+    if (existing.rows[0]) {
+      const previous = existing.rows[0]
+      if (
+        previous.recipient_username.toLowerCase() !== username.toLowerCase()
+        || Number(previous.amount) !== points
+        || previous.note !== note
+      ) {
+        await client.query('ROLLBACK')
+        transactionStarted = false
+        return response.status(409).json({ error: 'This award request ID was already used for different details.' })
+      }
+      await client.query('COMMIT')
+      transactionStarted = false
+      const totalPoints = await getCobraPoints(previous.recipient_identity_key)
+      const poolState = await query('SELECT remaining_supply FROM cobra_point_pool WHERE id = 1')
+      response.set('Cache-Control', 'private, no-store')
+      return response.json({
+        award: mapAdminPointAward(previous),
+        alreadyProcessed: true,
+        totalPoints,
+        remainingSupply: Number(poolState.rows[0]?.remaining_supply ?? 0),
+      })
+    }
+
+    const recipientResult = await client.query(
+      `SELECT identity_key, username
+       FROM user_profiles
+       WHERE LOWER(username) = LOWER($1)
+       FOR UPDATE`,
+      [username],
+    )
+    const recipient = recipientResult.rows[0]
+    if (!recipient) {
+      await client.query('ROLLBACK')
+      transactionStarted = false
+      return response.status(404).json({ error: 'No account was found with that exact username.' })
+    }
+
+    const awarded = await awardCobraPoints(
+      recipient.identity_key,
+      points,
+      `Admin award to @${recipient.username}: ${note}`,
+      reasonKey,
+      client,
+    )
+    if (!awarded) {
+      const concurrentGrant = await client.query(
+        `SELECT ${adminPointAwardFields}
+         FROM cobra_admin_point_awards
+         WHERE reason_key = $1`,
+        [reasonKey],
+      )
+      if (concurrentGrant.rows[0]) {
+        const previous = concurrentGrant.rows[0]
+        const detailsMatch = previous.recipient_username.toLowerCase() === username.toLowerCase()
+          && Number(previous.amount) === points
+          && previous.note === note
+        if (!detailsMatch) {
+          await client.query('ROLLBACK')
+          transactionStarted = false
+          return response.status(409).json({ error: 'This award request ID was already used for different details.' })
+        }
+        await client.query('COMMIT')
+        transactionStarted = false
+        const totalPoints = await getCobraPoints(previous.recipient_identity_key)
+        const poolState = await query('SELECT remaining_supply FROM cobra_point_pool WHERE id = 1')
+        response.set('Cache-Control', 'private, no-store')
+        return response.json({
+          award: mapAdminPointAward(previous),
+          alreadyProcessed: true,
+          totalPoints,
+          remainingSupply: Number(poolState.rows[0]?.remaining_supply ?? 0),
+        })
+      }
+
+      const poolState = await client.query('SELECT remaining_supply FROM cobra_point_pool WHERE id = 1')
+      await client.query('ROLLBACK')
+      transactionStarted = false
+      if (Number(poolState.rows[0]?.remaining_supply || 0) < points) {
+        return response.status(409).json({ error: 'There are not enough SHIBA RUG CHECKER points remaining in the reward pool.' })
+      }
+      return response.status(409).json({ error: 'This award could not be recorded. Refresh the award history before trying again.' })
+    }
+
+    const awardResult = await client.query(
+      `INSERT INTO cobra_admin_point_awards
+         (reason_key, recipient_identity_key, recipient_username, amount, note, admin_identity_key)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING ${adminPointAwardFields}`,
+      [reasonKey, recipient.identity_key, recipient.username, points, note, request.user.id],
+    )
+    await client.query('COMMIT')
+    transactionStarted = false
+
+    const totalPoints = await getCobraPoints(recipient.identity_key)
+    const poolState = await query('SELECT remaining_supply FROM cobra_point_pool WHERE id = 1')
+    response.set('Cache-Control', 'private, no-store')
+    response.status(201).json({
+      award: mapAdminPointAward(awardResult.rows[0]),
+      alreadyProcessed: false,
+      totalPoints,
+      remainingSupply: Number(poolState.rows[0]?.remaining_supply ?? 0),
+    })
+  } catch (error) {
+    if (transactionStarted) await client.query('ROLLBACK').catch(() => undefined)
+    next(error)
+  } finally {
+    client?.release()
+  }
 })
 
 router.post('/rewards/tasks', requireOwnerOrStaffWalletAuth, async (request, response, next) => {

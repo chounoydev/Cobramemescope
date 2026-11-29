@@ -16,6 +16,7 @@ import analyticsRoutes from './routes/analytics.js'
 import contentRoutes from './routes/content.js'
 import assistantRoutes from './routes/assistant.js'
 import rewardsRoutes from './routes/rewards.js'
+import gamesRoutes from './routes/games.js'
 import promotionsRoutes from './routes/promotions.js'
 import communityRoutes from './routes/community.js'
 import { isAllowedFrontendOrigin } from './utils/frontendOrigins.js'
@@ -134,6 +135,7 @@ app.use('/api/analytics', analyticsRoutes)
 app.use('/api/content', contentRoutes)
 app.use('/api/assistant', assistantRoutes)
 app.use('/api/rewards', rewardsRoutes)
+app.use('/api/games', gamesRoutes)
 app.use('/api/promotions', promotionsRoutes)
 app.use('/api/community', communityRoutes)
 const frontendDistPath = fileURLToPath(new URL('../../frontend/dist/', import.meta.url))

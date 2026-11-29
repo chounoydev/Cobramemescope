@@ -6,6 +6,7 @@ import AdsBanner from './components/AdsBanner.vue'
 import AdminChatDashboard from './components/AdminChatDashboard.vue'
 import AdminContentDashboard from './components/AdminContentDashboard.vue'
 import AssistantChat from './components/AssistantChat.vue'
+import GamesPage from './components/GamesPage.vue'
 import CoinTable from './components/CoinTable.vue'
 import CoinMarketDetail from './components/CoinMarketDetail.vue'
 import DonateButton from './components/DonateButton.vue'
@@ -18,10 +19,10 @@ import RewardsLeaderboardPage from './components/RewardsLeaderboardPage.vue'
 import PromoteToken from './components/PromoteToken.vue'
 import TrendingTable from './components/TrendingTable.vue'
 import WalletButton from './components/WalletButton.vue'
-import { fetchAdminAccess, fetchContractScan, fetchDonorDashboard, fetchLandingEvents, fetchMarket, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type LandingEvent, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
+import { claimAppDownloadReward, fetchAdminAccess, fetchContractScan, fetchDonorDashboard, fetchLandingEvents, fetchMarket, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type LandingEvent, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
 import { formatCurrency } from './lib/currency'
 
-type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'leaderboard' | 'promote'
+type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'games' | 'leaderboard' | 'promote'
 type AdminSection = 'content' | 'donors' | 'chat'
 type WalletSession = { address: string; token: string } | null
 const appPagePaths: Record<AppPage, string> = {
@@ -30,6 +31,7 @@ const appPagePaths: Record<AppPage, string> = {
   markets: '/markets',
   watchlist: '/watchlist',
   tasks: '/task',
+  games: '/games',
   leaderboard: '/leaderboard',
   promote: '/promote',
 }
@@ -40,6 +42,7 @@ const appPagesByPath: Record<string, AppPage> = {
   '/watchlist': 'watchlist',
   '/task': 'tasks',
   '/tasks': 'tasks',
+  '/games': 'games',
   '/leaderboard': 'leaderboard',
   '/promote': 'promote',
 }
@@ -323,6 +326,7 @@ const currentSlide = ref(0)
 const announcementTouchStartX = ref<number | null>(null)
 const installPrompt = ref<InstallPromptEvent | null>(null)
 const installMessage = ref('')
+const appRewardClaiming = ref(false)
 const isAndroidDevice = /android/i.test(navigator.userAgent)
 const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -393,6 +397,7 @@ const pageHeading = computed(() => {
   if (activePage.value === 'landing') return 'Home & announcement'
   if (activePage.value === 'scanner') return 'Analyze token'
   if (activePage.value === 'watchlist') return 'Your watchlist'
+  if (activePage.value === 'games') return 'Points arcade'
   if (activePage.value === 'leaderboard') return 'Community leaderboard'
   return 'New & moving'
 })
@@ -1028,13 +1033,44 @@ function captureInstallPrompt(event: Event) {
 function markPwaInstalled() {
   isPwaInstalled.value = true
   installPrompt.value = null
-  installMessage.value = 'SHIBA RUG CHECKER is installed and ready on this device.'
+  void claimAppDownloadBonus('SHIBA RUG CHECKER is installed and ready on this device.')
+}
+
+async function claimAppDownloadBonus(actionMessage: string) {
+  const token = walletSession.value?.token
+  if (!token) {
+    installMessage.value = `${actionMessage} Sign in to claim the one-time 300-point bonus.`
+    return
+  }
+  if (appRewardClaiming.value) return
+
+  appRewardClaiming.value = true
+  try {
+    const reward = await claimAppDownloadReward(token)
+    if (walletSession.value?.token !== token) return
+    installMessage.value = reward.alreadyClaimed
+      ? `${actionMessage} This account already received the bonus. Current total: ${reward.totalPoints.toLocaleString()} points.`
+      : `${actionMessage} 300 SHIBA points added. Current total: ${reward.totalPoints.toLocaleString()} points.`
+    window.dispatchEvent(new Event('cobra:points-updated'))
+  } catch (error) {
+    if (walletSession.value?.token !== token) return
+    const reason = error instanceof Error ? error.message : 'The reward could not be recorded.'
+    installMessage.value = `${actionMessage} The bonus could not be recorded: ${reason}`
+  } finally {
+    appRewardClaiming.value = false
+  }
 }
 
 async function installMemeScopeApp() {
   installMessage.value = ''
+  if (!walletSession.value?.token) {
+    installMessage.value = 'Sign in first to receive the one-time 300-point app bonus.'
+    openAccountLogin()
+    return
+  }
+
   if (isPwaInstalled.value) {
-    installMessage.value = 'SHIBA RUG CHECKER is already installed on this device.'
+    void claimAppDownloadBonus('SHIBA RUG CHECKER is already installed on this device.')
     return
   }
 
@@ -1060,6 +1096,9 @@ async function installMemeScopeApp() {
     installMessage.value = choice.outcome === 'accepted'
       ? 'Installation started. Follow the confirmation on your device.'
       : 'Installation was cancelled. You can install later from Chrome’s menu.'
+    if (choice.outcome === 'accepted') {
+      void claimAppDownloadBonus('Installation started successfully.')
+    }
   } catch (error) {
     console.error('SHIBA RUG CHECKER install prompt failed:', error)
     installMessage.value = 'The install prompt could not open. Use Chrome’s ⋮ menu and choose “Install app.”'
@@ -1073,7 +1112,7 @@ function downloadAndroidApp() {
   document.body.appendChild(link)
   link.click()
   link.remove()
-  installMessage.value = 'Android download started. Open the APK, allow installation from your browser if prompted, then launch SHIBA RUG CHECKER.'
+  void claimAppDownloadBonus('Android download started. Open the APK, allow installation from your browser if prompted, then launch SHIBA RUG CHECKER.')
 }
 
 onMounted(() => {
@@ -1222,6 +1261,7 @@ onUnmounted(() => {
         <button type="button" :class="{ selected: activePage === 'markets' }" :aria-current="activePage === 'markets' ? 'page' : undefined" @click="activePage = 'markets'">market tape<i>↗</i></button>
         <button type="button" :class="{ selected: activePage === 'watchlist' }" :aria-current="activePage === 'watchlist' ? 'page' : undefined" @click="activePage = 'watchlist'">watchlist<i class="nav-watchlist-icon"><span aria-hidden="true">☆</span><small>{{ (favorites.length + savedTrendingCoins.length).toString().padStart(2, '0') }}</small></i></button>
         <button type="button" :class="{ selected: activePage === 'tasks' }" :aria-current="activePage === 'tasks' ? 'page' : undefined" @click="openTaskCenter">tasks<i>+</i></button>
+        <button type="button" :class="{ selected: activePage === 'games' }" :aria-current="activePage === 'games' ? 'page' : undefined" @click="activePage = 'games'">points arcade<i>✦</i></button>
         <button type="button" :class="{ selected: activePage === 'leaderboard' }" :aria-current="activePage === 'leaderboard' ? 'page' : undefined" @click="openLeaderboard">leaderboard<i class="nav-leaderboard-icon"><Trophy aria-hidden="true" /></i></button>
         <button type="button" :class="{ selected: activePage === 'promote' }" :aria-current="activePage === 'promote' ? 'page' : undefined" @click="openPromotions">promote<i>↗</i></button>
       </nav>
@@ -1442,9 +1482,9 @@ onUnmounted(() => {
           <div class="mobile-install-copy">
             <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ON MOBILE</div>
             <h2 id="mobile-install-title">Your risk desk, in your pocket.</h2>
-            <p>Download the Android app or add SHIBA RUG CHECKER to your iPhone home screen.</p>
-            <button type="button" class="mobile-install-button" :disabled="isPwaInstalled" @click="installMemeScopeApp">
-              {{ isPwaInstalled ? 'SHIBA RUG CHECKER IS INSTALLED' : 'INSTALL SHIBA RUG CHECKER' }}
+            <p>Sign in, then download or install SHIBA RUG CHECKER to earn a one-time 300-point bonus.</p>
+            <button type="button" class="mobile-install-button" :disabled="appRewardClaiming" @click="installMemeScopeApp">
+              {{ isPwaInstalled ? 'CLAIM APP DOWNLOAD BONUS' : 'INSTALL APP · EARN 300 POINTS' }}
               <span aria-hidden="true">{{ isPwaInstalled ? '✓' : '↓' }}</span>
             </button>
             <p v-if="installMessage" class="mobile-install-message" role="status">{{ installMessage }}</p>
@@ -1492,6 +1532,9 @@ onUnmounted(() => {
 
       <section v-else-if="activePage === 'tasks'" class="market-page task-center-market-page">
         <TaskCenter :token="walletSession?.token" @open-login="openAccountLogin" />
+      </section>
+      <section v-else-if="activePage === 'games'" class="market-page games-market-page">
+        <GamesPage :token="walletSession?.token" @open-login="openAccountLogin" />
       </section>
       <section v-else-if="activePage === 'leaderboard'" class="market-page leaderboard-market-page">
         <RewardsLeaderboardPage :token="walletSession?.token" @open-login="openAccountLogin" />
