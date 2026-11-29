@@ -136,6 +136,7 @@ const signupUsername = ref('')
 const avatarSeed = ref(0)
 const inviteCode = ref('')
 const invitedCount = ref(0)
+const pointBalance = ref(0)
 const inviteLoading = ref(false)
 const inviteError = ref('')
 const inviteNotice = ref('')
@@ -474,6 +475,7 @@ function clearConnection() {
   avatarSeed.value = 0
   inviteCode.value = ''
   invitedCount.value = 0
+  pointBalance.value = 0
   inviteError.value = ''
   inviteNotice.value = ''
   profileSetup.value = false
@@ -743,6 +745,7 @@ async function loadReferralStats() {
     const stats = await fetchReferralStats(sessionToken.value)
     inviteCode.value = stats.inviteCode
     invitedCount.value = stats.invitedCount
+    pointBalance.value = stats.totalPoints
   } catch (error) {
     inviteError.value = readableError(error)
   } finally {
@@ -1405,6 +1408,10 @@ onBeforeUnmount(() => {
           <div class="connected-details"><strong>{{ username || walletName }}</strong><span>{{ walletName }} · {{ network }}</span></div>
           <span class="address-short">{{ walletType ? shortenedAddress : '' }}</span>
         </div>
+        <div class="profile-coin-balance" role="status" :aria-label="`${pointBalance.toLocaleString()} SHIBA RUG CHECKER points`">
+          <img src="/shiba-rug-checker-point-coin.png" alt="" />
+          <div><span>SHIBA RUG CHECKER COIN BALANCE</span><strong>{{ pointBalance.toLocaleString() }} <small>POINTS</small></strong></div>
+        </div>
         <section v-if="!deletionScheduledAt" class="invite-preference" aria-labelledby="invite-link-title">
           <div class="invite-preference-heading">
             <div><span class="invite-eyebrow">YOUR PROFILE LINK</span><strong id="invite-link-title">Invite friends</strong><small>Share your unique link and track successful sign-ups.</small></div>
@@ -1675,6 +1682,12 @@ onBeforeUnmount(() => {
 .connected-details { display: grid; flex: 1; gap: 4px; }
 .connected-details strong { font-size: 14px; }
 .connected-details span,.address-short { color: #999; font-size: 11px; }
+.profile-coin-balance { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 11px 14px; border: 1px solid rgba(238, 181, 54, .3); border-radius: 12px; background: linear-gradient(120deg, rgba(111, 73, 16, .22), rgba(31, 29, 21, .92)); }
+.profile-coin-balance img { width: 48px; height: 48px; flex: 0 0 48px; object-fit: contain; filter: drop-shadow(0 3px 8px rgba(242, 174, 36, .25)); }
+.profile-coin-balance > div { display: grid; gap: 4px; }
+.profile-coin-balance > div > span { color: #e6bd67; font: 800 9px 'DM Mono', monospace; letter-spacing: .1em; }
+.profile-coin-balance strong { color: #fff3d4; font-size: 19px; line-height: 1.1; }
+.profile-coin-balance small { color: #d7bd81; font-size: 9px; letter-spacing: .08em; }
 .full-address { overflow-wrap: anywhere; margin-top: 15px; padding: 11px; border-radius: 8px; background: #1b1b1b; color: #999; font-size: 11px; }
 .wallet-balance { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding: 12px; border: 1px solid #303030; border-radius: 10px; }
 .wallet-balance div { display: grid; gap: 4px; }

@@ -767,19 +767,21 @@ export async function fetchAuthProfile(token: string): Promise<AuthProfile> {
   return payload.profile
 }
 
-export async function fetchReferralStats(token: string): Promise<{ inviteCode: string; invitedCount: number; referralPoints: number }> {
+export async function fetchReferralStats(token: string): Promise<{ inviteCode: string; invitedCount: number; referralPoints: number; totalPoints: number }> {
   const response = await fetch(`${apiBaseUrl}/api/auth/profile/invites`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
   })
-  const payload = await readApiResponse<{ inviteCode?: string; invitedCount?: number; referralPoints?: number; error?: string }>(response, 'Could not load your invite link.')
+  const payload = await readApiResponse<{ inviteCode?: string; invitedCount?: number; referralPoints?: number; totalPoints?: number; error?: string }>(response, 'Could not load your invite link.')
   if (!response.ok || !payload.inviteCode || typeof payload.invitedCount !== 'number') {
     throw new Error(payload.error || 'Could not load your invite link.')
   }
+  const referralPoints = typeof payload.referralPoints === 'number' ? payload.referralPoints : payload.invitedCount * 500
   return {
     inviteCode: payload.inviteCode,
     invitedCount: payload.invitedCount,
-    referralPoints: typeof payload.referralPoints === 'number' ? payload.referralPoints : payload.invitedCount * 500,
+    referralPoints,
+    totalPoints: typeof payload.totalPoints === 'number' ? payload.totalPoints : referralPoints,
   }
 }
 

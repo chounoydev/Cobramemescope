@@ -103,12 +103,15 @@ watch(() => props.token, load)
     <header class="task-center-header">
       <div>
         <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER COMMUNITY <b>/</b> TASK CENTER</div>
-        <h1>Complete tasks. Earn <em>$SHIBA points.</em></h1>
+        <h1>Complete tasks. Earn <em>SHIBA points.</em></h1>
         <p>Build your streak, invite friends, and take part in community missions.</p>
       </div>
-      <div class="task-total">
-        <span>YOUR BALANCE</span>
-        <strong>{{ totalPoints.toLocaleString() }} <small>PTS</small></strong>
+      <div class="task-total" role="status" :aria-label="`${totalPoints.toLocaleString()} SHIBA RUG CHECKER points`">
+        <img src="/shiba-rug-checker-point-coin.png" alt="" />
+        <div>
+          <span>SHIBA RUG CHECKER COIN BALANCE</span>
+          <strong>{{ totalPoints.toLocaleString() }} <small>POINTS</small></strong>
+        </div>
       </div>
     </header>
 
@@ -133,7 +136,8 @@ watch(() => props.token, load)
           <span>{{ daily.longestStreak }}<small>BEST STREAK</small></span>
         </div>
         <button type="button" :disabled="loading || daily.claimedToday" @click="claimLogin">
-          {{ daily.claimedToday ? 'CLAIMED TODAY' : `CLAIM +${daily.nextPoints} PTS` }}
+          <img v-if="!daily.claimedToday" src="/shiba-rug-checker-point-coin.png" alt="" />
+          <span>{{ daily.claimedToday ? 'CLAIMED TODAY' : `CLAIM +${daily.nextPoints} POINTS` }}</span>
         </button>
       </div>
 
@@ -152,7 +156,10 @@ watch(() => props.token, load)
             <a v-if="task.actionUrl" :href="task.actionUrl" target="_blank" rel="noopener noreferrer">OPEN {{ task.platform || 'TASK' }}</a>
             <small v-if="task.submissionStatus === 'rejected'" class="task-rejected-note">Review rejected: {{ task.submissionReviewNote || 'Update your proof and submit again.' }}</small>
           </div>
-          <span>+{{ task.points.toLocaleString() }} PTS</span>
+          <span class="task-reward" :aria-label="`${task.points.toLocaleString()} SHIBA RUG CHECKER points`">
+            <img src="/shiba-rug-checker-point-coin.png" alt="" />
+            +{{ task.points.toLocaleString() }} <small>POINTS</small>
+          </span>
           <button type="button" :disabled="task.completed || task.submissionStatus === 'pending'" @click="completeTask(task)">
             {{ task.completed ? 'COMPLETED' : task.submissionStatus === 'pending' ? 'AWAITING REVIEW' : task.submissionStatus === 'rejected' ? 'RESUBMIT PROOF' : task.actionUrl ? 'OPEN POST & VERIFY' : 'SUBMIT PROOF' }}
           </button>
@@ -181,9 +188,12 @@ watch(() => props.token, load)
     .task-center-header h1 { margin: 10px 0 8px; color: #edf4f4; font-size: clamp(2rem, 5vw, 4rem); line-height: 1; }
     .task-center-header h1 em { color: #89f0b1; font-style: normal; }
     .task-center-header p { margin: 0; color: #91a0a4; }
-    .task-total { min-width: 190px; padding: 18px; border: 1px solid rgba(143, 224, 170, .24); border-radius: 12px; background: rgba(91, 177, 126, .08); }
+    .task-total { display: flex; min-width: 240px; align-items: center; gap: 14px; padding: 16px 18px; border: 1px solid rgba(238, 181, 54, .3); border-radius: 12px; background: linear-gradient(120deg, rgba(111, 73, 16, .22), rgba(7, 18, 19, .92)); }
+    .task-total > img { width: 58px; height: 58px; flex: 0 0 58px; object-fit: contain; filter: drop-shadow(0 3px 9px rgba(242, 174, 36, .3)); }
+    .task-total > div { min-width: 0; }
     .task-total span, .task-label { color: #78d99d; font: 700 .68rem 'DM Mono', monospace; letter-spacing: .12em; }
-    .task-total strong { display: block; margin-top: 6px; color: white; font-size: 1.8rem; }
+    .task-total > div > span { color: #e6bd67; font-size: .58rem; letter-spacing: .08em; }
+    .task-total strong { display: block; margin-top: 6px; color: #fff3d4; font-size: 1.65rem; }
     .task-total small { color: #91a0a4; font-size: .68rem; }
     .scan-eyebrow { color: #8a999d; font: 700 .66rem 'DM Mono', monospace; letter-spacing: .09em; }
     .scan-eyebrow span { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #8ff0b1; box-shadow: 0 0 12px rgba(143, 240, 177, .8); }
@@ -203,7 +213,8 @@ watch(() => props.token, load)
     .streak-score { display: flex; gap: 12px; }
     .streak-score span { min-width: 96px; padding: 12px; border-radius: 10px; background: rgba(141, 240, 177, .07); text-align: center; color: #dff9e8; font-size: 1.8rem; font-weight: 800; }
     .streak-score small { display: block; color: #819096; font-size: .58rem; }
-    .daily-login-card button { padding: 0 18px; }
+    .daily-login-card button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; }
+    .daily-login-card button img { width: 24px; height: 24px; object-fit: contain; }
     .task-center-error { margin: 0; padding: 12px 14px; border: 1px solid rgba(255, 112, 112, .28); border-radius: 8px; background: rgba(255, 72, 72, .08); color: #ffc3c3; }
     .task-mission-panel { overflow: hidden; }
     .task-section-head { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px; border-bottom: 1px solid rgba(174, 195, 199, .1); }
@@ -214,7 +225,9 @@ watch(() => props.token, load)
     .task-status-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(143, 240, 177, .1); color: #8ff0b1; font-weight: 800; }
     .task-mission-row strong { color: #edf4f4; }
     .task-mission-row p { margin: 4px 0 0; color: #819096; font-size: .86rem; }
-    .task-mission-row > span { color: #8ff0b1; font: 700 .72rem 'DM Mono', monospace; text-align: right; }
+    .task-mission-row .task-reward { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: #f3cb6e; font: 700 .72rem 'DM Mono', monospace; text-align: right; white-space: nowrap; }
+    .task-reward img { width: 30px; height: 30px; flex: 0 0 30px; object-fit: contain; }
+    .task-reward small { color: #cfb779; font-size: .58rem; }
     .task-mission-row button { padding: 0 12px; }
     .task-proof-form { grid-column: 2 / -1; display: grid; gap: 7px; margin-top: 4px; padding: 12px; border: 1px solid rgba(143,240,177,.18); border-radius: 8px; background: rgba(143,240,177,.04); }
     .task-proof-form label { display: grid; gap: 5px; color: #d9e7e8; font-size: .75rem; font-weight: 700; }
@@ -227,7 +240,7 @@ watch(() => props.token, load)
       .task-total { min-width: 0; }
       .streak-score span { flex: 1; }
       .task-mission-row { grid-template-columns: 42px 1fr; }
-      .task-mission-row > span { grid-column: 2; text-align: left; }
+      .task-mission-row .task-reward { grid-column: 2; justify-content: flex-start; text-align: left; }
       .task-mission-row button { grid-column: 2; }
     }
     </style>
