@@ -273,6 +273,13 @@ export type DailyLoginReward = {
   alreadyClaimed?: boolean
 }
 
+export type RewardsLeaderboardEntry = {
+  rank: number
+  username: string
+  points: number
+  invitedCount: number
+}
+
 export type PromotionCurrency = 'SOL' | 'USDT' | 'USDC'
 
 export type PromotionOptions = {
@@ -805,6 +812,15 @@ export async function fetchDailyLoginReward(token: string): Promise<DailyLoginRe
   const payload = await readApiResponse<DailyLoginReward & { error?: string }>(response, 'Could not load daily login rewards.')
   if (!response.ok) throw new Error(payload.error || 'Could not load daily login rewards.')
   return payload
+}
+
+export async function fetchRewardsLeaderboard(token: string): Promise<RewardsLeaderboardEntry[]> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/leaderboard`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+  const payload = await readApiResponse<{ leaders?: RewardsLeaderboardEntry[]; error?: string }>(response, 'Could not load the points leaderboard.')
+  if (!response.ok || !Array.isArray(payload.leaders)) {
+    throw new Error(payload.error || 'Could not load the points leaderboard.')
+  }
+  return payload.leaders
 }
 
 export async function claimDailyLoginReward(token: string): Promise<DailyLoginReward> {

@@ -43,6 +43,47 @@ router.post('/daily-login/claim', requireAuth, async (request, response, next) =
   }
 })
 
+router.get('/leaderboard', requireAuth, async (_request, response, next) => {
+  try {
+    await ensureRewardsTables()
+    const result = await query(
+      `WITH point_balances AS (
+         SELECT identity_key, SUM(amount)::BIGINT AS points
+         FROM cobra_point_ledger
+         GROUP BY identity_key
+         HAVING SUM(amount) > 0
+       ),
+       referral_counts AS (
+         SELECT referred_by_identity_key AS identity_key,
+                COUNT(*)::INTEGER AS invited_count
+         FROM user_profiles
+         WHERE referred_by_identity_key IS NOT NULL
+         GROUP BY referred_by_identity_key
+       )
+       SELECT ROW_NUMBER() OVER (ORDER BY balances.points DESC, balances.identity_key)::INTEGER AS rank,
+              COALESCE(NULLIF(BTRIM(profiles.username), ''), 'SHIBA MEMBER') AS username,
+              balances.points,
+              COALESCE(referral_counts.invited_count, 0)::INTEGER AS invited_count
+       FROM point_balances AS balances
+       LEFT JOIN user_profiles AS profiles ON profiles.identity_key = balances.identity_key
+       LEFT JOIN referral_counts ON referral_counts.identity_key = balances.identity_key
+       ORDER BY balances.points DESC, balances.identity_key
+       LIMIT 10`,
+    )
+    response.set('Cache-Control', 'private, no-store')
+    response.json({
+      leaders: result.rows.map((row) => ({
+        rank: Number(row.rank),
+        username: row.username,
+        points: Number(row.points),
+        invitedCount: Number(row.invited_count),
+      })),
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.get('/tasks', requireAuth, async (request, response, next) => {
   try {
     await ensureRewardsTables()
