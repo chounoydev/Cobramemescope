@@ -494,7 +494,7 @@ function readableError(error: unknown) {
   const code = (error as { code?: number })?.code
   if (code === 4001) return 'The request was declined. You can try again when ready.'
   if (error instanceof TypeError && /failed to fetch|network request failed/i.test(error.message)) {
-    return 'Could not reach the Cobra MemeScope API. Check that the backend is running and the API URL is correct, then try again.'
+    return 'Could not reach the SHIBA RUG CHECKER API. Check that the backend is running and the API URL is correct, then try again.'
   }
   if (error instanceof Error && error.message.trim()) return error.message
   return 'Could not sign in. Check your connection and try again.'
@@ -841,7 +841,7 @@ async function linkWalletToAccount(wallet: WalletOption) {
   trackingWalletMessage.value = ''
   errorMessage.value = ''
   try {
-    if (!wallet.provider) throw new Error(`${wallet.name} is not detected. Install or unlock it, then refresh Cobra MemeScope.`)
+    if (!wallet.provider) throw new Error(`${wallet.name} is not detected. Install or unlock it, then refresh SHIBA RUG CHECKER.`)
 
     if (wallet.walletType === 'evm') {
       if (!('request' in wallet.provider)) throw new Error(`${wallet.name} does not support EVM wallet connections.`)
@@ -928,7 +928,7 @@ async function connectSolana(provider: SolanaProvider, name: string) {
     if (!provider.signMessage) {
       if (name === 'Phantom' && isPhantomMobileEnvironment()) {
         if (sessionStorage.getItem(phantomBrowserHandoffKey)) {
-          throw new Error('Phantom did not enable message signing. Reload Cobra MemeScope in Phantom’s in-app browser and try again.')
+          throw new Error('Phantom did not enable message signing. Reload SHIBA RUG CHECKER in Phantom’s in-app browser and try again.')
         }
         startPhantomMobileConnection()
         return
@@ -1255,21 +1255,21 @@ function connectDetectedWallet(wallet: WalletOption) {
     }
     if (wallet.name === 'Phantom') {
       if (sessionStorage.getItem(phantomBrowserHandoffKey)) {
-        errorMessage.value = 'Phantom did not provide its Solana wallet. Reload Cobra MemeScope in Phantom’s in-app browser and try again.'
+        errorMessage.value = 'Phantom did not provide its Solana wallet. Reload SHIBA RUG CHECKER in Phantom’s in-app browser and try again.'
         return
       }
       if (isPhantomMobileEnvironment()) {
         startPhantomMobileConnection()
       } else {
-        errorMessage.value = 'Phantom extension not detected. Install or unlock Phantom in Chrome or Edge, then refresh Cobra MemeScope and try again.'
+        errorMessage.value = 'Phantom extension not detected. Install or unlock Phantom in Chrome or Edge, then refresh SHIBA RUG CHECKER and try again.'
       }
       return
     }
-    errorMessage.value = `${wallet.name} is not detected. Install or unlock the wallet extension, then refresh Cobra MemeScope and try again.`
+    errorMessage.value = `${wallet.name} is not detected. Install or unlock the wallet extension, then refresh SHIBA RUG CHECKER and try again.`
     return
   }
   if (!wallet.provider) {
-    errorMessage.value = `${wallet.name} is not detected. Install or unlock the wallet extension, then refresh Cobra MemeScope and try again.`
+    errorMessage.value = `${wallet.name} is not detected. Install or unlock the wallet extension, then refresh SHIBA RUG CHECKER and try again.`
     return
   }
   if ('request' in wallet.provider) void connectEvm(wallet.provider, wallet.name)
@@ -1366,10 +1366,10 @@ onBeforeUnmount(() => {
       <header class="dialog-header">
         <div class="dialog-title-block">
           <div class="dialog-brand" v-if="!address && !profileSetup && !settingsMode">
-            <img src="/mascot-logo.png" alt="" />
-            <span><strong>COBRA</strong><small>MEMESCOPE</small></span>
+            <img src="/shiba-rug-checker-logo.png" alt="" />
+            <span><strong>SHIBA RUG</strong><small>CHECKER</small></span>
           </div>
-          <span class="dialog-eyebrow">{{ settingsMode ? 'ACCOUNT PREFERENCES' : profileSetup ? 'YOUR PROFILE' : 'COBRA MEMESCOPE ACCOUNT' }}</span>
+          <span class="dialog-eyebrow">{{ settingsMode ? 'ACCOUNT PREFERENCES' : profileSetup ? 'YOUR PROFILE' : 'SHIBA RUG CHECKER ACCOUNT' }}</span>
           <h2 id="wallet-dialog-title" :class="{ 'connected-title': address && !profileSetup }">{{ settingsMode ? 'Settings' : profileSetup ? (username ? 'Edit your profile' : 'Choose a username') : address ? 'Account connected' : authView === 'wallet' ? 'Connect Your Wallet' : authView === 'signup' ? 'Create your account' : 'Welcome back' }}</h2>
         </div>
         <div class="dialog-header-actions">
@@ -1385,7 +1385,7 @@ onBeforeUnmount(() => {
           <img class="connected-avatar" :src="avatarDataUrl" alt="" />
           <div class="connected-details"><strong>{{ username || 'Your profile' }}</strong><span>{{ address }}</span></div>
           <button v-if="!deletionScheduledAt" class="secondary-action" type="button" @click="editWalletProfile">Edit profile</button>
-          <div class="profile-points" aria-label="Total Cobra points">
+          <div class="profile-points" aria-label="Total SHIBA RUG CHECKER points">
             <strong>{{ referralPoints.toLocaleString() }}</strong>
             <span>TOTAL POINTS</span>
           </div>
@@ -1428,7 +1428,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="profileSetup">
-        <p class="profile-dialog-description">Choose the name and picture people will see across Cobra MemeScope.</p>
+        <p class="profile-dialog-description">Choose the name and picture people will see across SHIBA RUG CHECKER.</p>
         <div class="profile-preview">
           <img :src="avatarDataUrl" alt="Profile picture preview" />
           <span><strong>Your profile picture</strong><small>Keep your generated avatar or upload your own.</small></span>
@@ -1449,7 +1449,7 @@ onBeforeUnmount(() => {
           <img class="connected-avatar" :src="avatarDataUrl" alt="" />
           <div class="connected-details"><strong>{{ username || walletName }}</strong><span>{{ walletName }} · {{ network }}</span></div>
           <span class="address-short">{{ walletType ? shortenedAddress : '' }}</span>
-          <div class="profile-points" aria-label="Total Cobra points">
+          <div class="profile-points" aria-label="Total SHIBA RUG CHECKER points">
             <strong>{{ referralPoints.toLocaleString() }}</strong>
             <span>TOTAL POINTS</span>
           </div>
@@ -1460,11 +1460,11 @@ onBeforeUnmount(() => {
             <span class="invite-count"><strong>{{ invitedCount }}</strong><small>INVITED</small></span>
           </div>
           <div class="invite-rewards">
-            <div><strong>{{ referralPoints.toLocaleString() }}</strong><span>COBRA POINTS</span></div>
-            <p>Earn 500 points for each successful invite. Redeem points for $COBRA or use them for community event access when rewards launch.</p>
+            <div><strong>{{ referralPoints.toLocaleString() }}</strong><span>SHIBA RUG CHECKER POINTS</span></div>
+            <p>Earn 500 points for each successful invite. Redeem points for $SHIBA or use them for community event access when rewards launch.</p>
           </div>
           <section class="cobra-task-list" aria-labelledby="cobra-task-title">
-            <div class="cobra-task-head"><span>COBRA MISSIONS</span><strong id="cobra-task-title">Earn more points</strong></div>
+            <div class="cobra-task-head"><span>SHIBA RUG CHECKER MISSIONS</span><strong id="cobra-task-title">Earn more points</strong></div>
             <p v-if="tasksLoading">Loading available tasks…</p>
             <p v-if="taskActionError" class="cobra-task-error">{{ taskActionError }}</p>
             <article v-for="task in cobraTasks" :key="task.id">
@@ -1499,7 +1499,7 @@ onBeforeUnmount(() => {
               <span>{{ wallet.label }}<small>{{ trackingWalletSaving ? 'Waiting for wallet…' : `Connect ${wallet.walletType === 'solana' ? 'Solana' : 'EVM'} wallet` }}</small></span>
               <b>↗</b>
             </button>
-            <p v-if="!detectedWalletOptions.length" class="tracked-wallet-unavailable">No wallet detected. Install or unlock Phantom, MetaMask, or another supported wallet, then refresh Cobra MemeScope.</p>
+            <p v-if="!detectedWalletOptions.length" class="tracked-wallet-unavailable">No wallet detected. Install or unlock Phantom, MetaMask, or another supported wallet, then refresh SHIBA RUG CHECKER.</p>
             <button v-if="trackedWalletAddress" class="tracked-wallet-cancel" type="button" @click="linkWalletMode = false">Cancel</button>
           </div>
           <small v-if="trackingWalletMessage" class="tracking-wallet-status" role="status">{{ trackingWalletMessage }}</small>
@@ -1549,14 +1549,14 @@ onBeforeUnmount(() => {
             <ul>
               <li>Use the correct network for your wallet.</li>
               <li>Never share your secret recovery phrase.</li>
-              <li>Cobra MemeScope never stores your private keys.</li>
+              <li>SHIBA RUG CHECKER never stores your private keys.</li>
             </ul>
           </div>
           <button class="email-mode wallet-email-back" type="button" @click="showAuthView('signin')">Back to email sign in</button>
         </template>
 
         <template v-else>
-        <p class="dialog-description">{{ authView === 'signup' ? 'Join Cobra MemeScope and be part of the fastest growing memecoin community.' : 'Sign in to continue to your account.' }}</p>
+        <p class="dialog-description">{{ authView === 'signup' ? 'Join SHIBA RUG CHECKER and be part of the fastest growing memecoin community.' : 'Sign in to continue to your account.' }}</p>
         <div class="auth-form-intro">
           <span class="auth-form-mark" aria-hidden="true">{{ authView === 'signup' ? '+' : '✓' }}</span>
           <div><strong>{{ authView === 'signup' ? 'Start with your email' : 'Secure &amp; protected' }}</strong><small>{{ authView === 'signup' ? 'Your account keeps your watchlist and profile in sync.' : 'Your account is protected by advanced security measures.' }}</small></div>
@@ -1585,7 +1585,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <button class="email-submit" type="submit" :disabled="emailBusy"><span>{{ emailBusy ? 'Please wait…' : authView === 'signup' ? 'Create account' : 'Sign in' }}</span><span aria-hidden="true">{{ emailBusy ? '◌' : '→' }}</span></button>
-          <button class="email-mode" type="button" @click="toggleEmailMode">{{ authView === 'signin' ? 'New to Cobra MemeScope? Create an account' : 'Already have an account? Sign in' }}</button>
+          <button class="email-mode" type="button" @click="toggleEmailMode">{{ authView === 'signin' ? 'New to SHIBA RUG CHECKER? Create an account' : 'Already have an account? Sign in' }}</button>
         </form>
 
         <p class="account-note">Your email account and a connected crypto wallet are separate sign-in methods.</p>

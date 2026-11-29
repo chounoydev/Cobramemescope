@@ -303,6 +303,7 @@ function normalizeLandingEvent(input) {
     description: String(input?.description || '').trim(),
     eventDate: String(input?.eventDate || '').trim(),
     cta: String(input?.cta || '').trim(),
+    linkUrl: String(input?.linkUrl || '').trim(),
     imageUrl: String(input?.imageUrl || '').trim(),
   }
   if (!event.badge || event.badge.length > 60) throw new Error('Enter a badge (up to 60 characters).')
@@ -310,6 +311,14 @@ function normalizeLandingEvent(input) {
   if (!event.description || event.description.length > 1000) throw new Error('Enter a description (up to 1,000 characters).')
   if (event.eventDate.length > 100) throw new Error('Event date must be 100 characters or fewer.')
   if (!event.cta || event.cta.length > 80) throw new Error('Enter button text (up to 80 characters).')
+  if (event.linkUrl) {
+    if (event.linkUrl.length > 2048) throw new Error('Button link must be 2,048 characters or fewer.')
+    let linkUrl
+    try { linkUrl = new URL(event.linkUrl) } catch { throw new Error('Button link must be a valid HTTPS URL.') }
+    if (linkUrl.protocol !== 'https:' || linkUrl.username || linkUrl.password) {
+      throw new Error('Button link must use HTTPS and cannot contain embedded credentials.')
+    }
+  }
   if (event.imageUrl) {
     const uploadedImagePath = /^\/api\/content\/event-images\/[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
     if (uploadedImagePath.test(event.imageUrl)) return event

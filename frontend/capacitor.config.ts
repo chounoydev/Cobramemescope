@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
   appId: 'com.cobramemescope.app',
-  appName: 'Cobra MemeScope',
+  appName: 'SHIBA RUG CHECKER',
   webDir: 'dist',
 }
 

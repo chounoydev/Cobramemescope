@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Bell, House } from '@lucide/vue'
+import { Capacitor } from '@capacitor/core'
 import AdsBanner from './components/AdsBanner.vue'
 import AdminChatDashboard from './components/AdminChatDashboard.vue'
 import AdminContentDashboard from './components/AdminContentDashboard.vue'
@@ -58,10 +59,11 @@ const landingSlides = ref<LandingEvent[]>([
   {
     id: 'default-launch-night',
     badge: 'LIVE EVENT',
-    title: 'Cobra MemeScope Launch Night',
+    title: 'SHIBA RUG CHECKER Launch Night',
     description: 'Track the newest pairs, liquidity shifts, and risk signals before the next wave hits.',
     eventDate: 'Nov 14 · 6:30 PM',
     cta: 'Explore market pulse',
+    linkUrl: '',
     imageUrl: '',
     displayOrder: 0,
   },
@@ -72,6 +74,7 @@ const landingSlides = ref<LandingEvent[]>([
     description: 'Fresh token screening, holder risk snapshots, and launch desk intel for active communities.',
     eventDate: 'Nov 18 · 8:00 PM',
     cta: 'Join the briefing',
+    linkUrl: '',
     imageUrl: '',
     displayOrder: 1,
   },
@@ -82,6 +85,7 @@ const landingSlides = ref<LandingEvent[]>([
     description: 'Learn how to read holder concentration, creator controls, and live liquidity risk at a glance.',
     eventDate: 'Nov 21 · 4:00 PM',
     cta: 'See the event',
+    linkUrl: '',
     imageUrl: '',
     displayOrder: 2,
   },
@@ -282,7 +286,7 @@ const installMessage = ref('')
 const isAndroidDevice = /android/i.test(navigator.userAgent)
 const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-const isPwaInstalled = ref(false)
+const isPwaInstalled = ref(Capacitor.isNativePlatform())
 const currentAnnouncement = computed(() => landingSlides.value.length
   ? landingSlides.value[currentSlide.value % landingSlides.value.length]
   : null)
@@ -970,13 +974,13 @@ function captureInstallPrompt(event: Event) {
 function markPwaInstalled() {
   isPwaInstalled.value = true
   installPrompt.value = null
-  installMessage.value = 'Cobra MemeScope is installed and ready on this device.'
+  installMessage.value = 'SHIBA RUG CHECKER is installed and ready on this device.'
 }
 
 async function installMemeScopeApp() {
   installMessage.value = ''
   if (isPwaInstalled.value) {
-    installMessage.value = 'Cobra MemeScope is already installed on this device.'
+    installMessage.value = 'SHIBA RUG CHECKER is already installed on this device.'
     return
   }
 
@@ -990,7 +994,7 @@ async function installMemeScopeApp() {
       ? 'In Safari, tap Share, then choose “Add to Home Screen.”'
       : isAndroidDevice
         ? 'In Chrome, open the ⋮ menu and choose “Install app” or “Add to Home screen.”'
-        : 'Use your browser’s install icon or menu to add Cobra MemeScope to your device.'
+        : 'Use your browser’s install icon or menu to add SHIBA RUG CHECKER to your device.'
     return
   }
 
@@ -1003,26 +1007,26 @@ async function installMemeScopeApp() {
       ? 'Installation started. Follow the confirmation on your device.'
       : 'Installation was cancelled. You can install later from Chrome’s menu.'
   } catch (error) {
-    console.error('Cobra MemeScope install prompt failed:', error)
+    console.error('SHIBA RUG CHECKER install prompt failed:', error)
     installMessage.value = 'The install prompt could not open. Use Chrome’s ⋮ menu and choose “Install app.”'
   }
 }
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/Cobra-MemeScope.apk'
-  link.download = 'Cobra-MemeScope.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER.apk'
+  link.download = 'SHIBA-RUG-CHECKER.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
-  installMessage.value = 'Android download started. Open the APK, allow installation from your browser if prompted, then launch Cobra MemeScope.'
+  installMessage.value = 'Android download started. Open the APK, allow installation from your browser if prompted, then launch SHIBA RUG CHECKER.'
 }
 
 onMounted(() => {
   window.addEventListener('popstate', handleHistoryNavigation)
   window.addEventListener('beforeinstallprompt', captureInstallPrompt)
   window.addEventListener('appinstalled', markPwaInstalled)
-  isPwaInstalled.value = window.matchMedia('(display-mode: standalone)').matches
+  isPwaInstalled.value = Capacitor.isNativePlatform() || window.matchMedia('(display-mode: standalone)').matches
   void recordSiteActivity('site_visit')
   void loadSiteTheme()
   void loadLandingEvents()
@@ -1070,7 +1074,7 @@ onUnmounted(() => {
 <template>
   <div v-if="isAdminPortal" class="admin-portal-shell">
     <header class="admin-portal-topbar">
-      <button type="button" class="admin-portal-brand" @click="navigateToPublicSite"><img class="scanner-brand-mark" src="/mascot-profile.png" alt="" /><span>COBRA <span>MEMESCOPE</span></span></button>
+      <button type="button" class="admin-portal-brand" @click="navigateToPublicSite"><img class="scanner-brand-mark" src="/shiba-rug-checker-logo.png" alt="" /><span>SHIBA RUG <span>CHECKER</span></span></button>
       <div class="admin-portal-label"><span></span> PRIVATE ADMIN PORTAL <b>/</b> {{ adminRole ? adminRole.toUpperCase() : 'WALLET ACCESS REQUIRED' }}</div>
       <div class="admin-portal-actions">
         <WalletButton @wallet-session="handleWalletSession" @wallet-signed-out="handleWalletSignedOut" @wallet-banned="handleWalletBanned" />
@@ -1089,7 +1093,7 @@ onUnmounted(() => {
       </section>
       <section v-else class="admin-portal-gate">
         <div class="admin-portal-gate-mark">M<span>/</span></div>
-        <div class="admin-portal-label"><span></span> COBRA MEMESCOPE ACCESS CONTROL</div>
+        <div class="admin-portal-label"><span></span> SHIBA RUG CHECKER ACCESS CONTROL</div>
         <h1>{{ walletSession ? 'Access not granted' : 'Private workspace' }}<em>.</em></h1>
         <p>{{ walletSession ? adminAccessError || 'This wallet is not on the owner or staff allowlist.' : 'Connect and sign in with an approved Solana wallet to continue to the admin dashboard.' }}</p>
         <button type="button" class="admin-portal-back" @click="navigateToPublicSite">RETURN TO PUBLIC SITE <span>↗</span></button>
@@ -1152,9 +1156,9 @@ onUnmounted(() => {
     </div>
     <div v-if="halloweenMessageVisible" class="halloween-toast" role="status">🎃 Happy Halloween!! 👻</div>
     <aside class="scanner-sidebar">
-      <a class="scanner-brand" href="#top" aria-label="Cobra MemeScope home" @click.prevent="navigateToLanding">
-        <img class="scanner-brand-mark" src="/mascot-profile.png" alt="" />
-        <span>COBRA <span>MEMESCOPE</span></span>
+      <a class="scanner-brand" href="#top" aria-label="SHIBA RUG CHECKER home" @click.prevent="navigateToLanding">
+        <img class="scanner-brand-mark" src="/shiba-rug-checker-logo.png" alt="" />
+        <span>SHIBA RUG <span>CHECKER</span></span>
       </a>
       <div class="scanner-edition">ON-CHAIN RISK DESK <span>V1.0</span></div>
       <div class="scanner-nav-label">WORKSPACE</div>
@@ -1174,7 +1178,7 @@ onUnmounted(() => {
           <small>{{ chain.count }}</small>
         </div>
       </div>
-      <div class="scanner-sidebar-bottom"><span>READ THE SIGNALS</span><p>Risk indicators are snapshots, not guarantees. A clean scan cannot rule out a rug pull.</p><small>COBRA MEMESCOPE <b>·</b> 2026</small></div>
+      <div class="scanner-sidebar-bottom"><span>READ THE SIGNALS</span><p>Risk indicators are snapshots, not guarantees. A clean scan cannot rule out a rug pull.</p><small>SHIBA RUG CHECKER <b>·</b> 2026</small></div>
     </aside>
 
     <main id="top" class="scanner-main home-page">
@@ -1222,7 +1226,7 @@ onUnmounted(() => {
         <section class="landing-announcements" aria-labelledby="landing-announcements-title">
           <header class="landing-announcements-header">
             <div>
-              <div class="scan-eyebrow"><span></span> COBRA MEMESCOPE UPDATES</div>
+              <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER UPDATES</div>
               <h2 id="landing-announcements-title">Announcements<span>.</span></h2>
             </div>
           </header>
@@ -1230,7 +1234,7 @@ onUnmounted(() => {
             v-if="currentAnnouncement"
             class="announcement-carousel"
             aria-roledescription="carousel"
-            aria-label="Cobra MemeScope announcements"
+            aria-label="SHIBA RUG CHECKER announcements"
             @touchstart.passive="startAnnouncementSwipe"
             @touchend.passive="finishAnnouncementSwipe"
             @touchcancel="announcementTouchStartX = null"
@@ -1246,9 +1250,18 @@ onUnmounted(() => {
                 <h3>{{ currentAnnouncement.title }}</h3>
                 <p>{{ currentAnnouncement.description }}</p>
                 <div class="announcement-slide-footer">
-                  <span>COBRA MEMESCOPE COMMUNITY UPDATE</span>
+                  <span>SHIBA RUG CHECKER COMMUNITY UPDATE</span>
+                  <a
+                    v-if="currentAnnouncement.linkUrl"
+                    :href="currentAnnouncement.linkUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="announcement-slide-cta"
+                  >
+                    {{ currentAnnouncement.cta }} <span aria-hidden="true">↗</span>
+                  </a>
                   <button
-                    v-if="currentAnnouncement.cta"
+                    v-else
                     type="button"
                     class="announcement-slide-cta"
                     @click="currentSlide = landingSlides.length ? (currentSlide + 1) % landingSlides.length : 0"
@@ -1272,16 +1285,16 @@ onUnmounted(() => {
             </div>
           </div>
           <p v-else class="announcement-empty">New announcements will appear here soon.</p>
-          <p class="announcement-caption">Events, product news, and community updates from Cobra MemeScope.</p>
+          <p class="announcement-caption">Events, product news, and community updates from SHIBA RUG CHECKER.</p>
         </section>
 
         <section class="landing-intro" aria-labelledby="landing-intro-title">
           <div class="scan-eyebrow"><span></span> MEMECOIN RESEARCH & MARKET SIGNALS</div>
           <h1 id="landing-intro-title">See the signal.<br /><em>Skip the guesswork.</em></h1>
-          <p>Cobra MemeScope helps you explore new memecoins, follow cross-chain market activity, and review token and liquidity risk signals before making your own decision. Research tools are informative—not financial advice or a guarantee of safety.</p>
-          <aside class="landing-use-notice" aria-label="What Cobra MemeScope does and does not do">
+          <p>SHIBA RUG CHECKER helps you explore new memecoins, follow cross-chain market activity, and review token and liquidity risk signals before making your own decision. Research tools are informative—not financial advice or a guarantee of safety.</p>
+          <aside class="landing-use-notice" aria-label="What SHIBA RUG CHECKER does and does not do">
             <strong>Research and tracking—not an exchange</strong>
-            <p>Cobra MemeScope is an educational research tool for people new to memecoins and experienced traders alike. It does not accept deposits, buy or sell crypto, or hold your funds. Connect a wallet to view its SOL balance and detected memecoin holdings; your assets remain in your wallet. Any optional wallet transaction, such as a donation, must be initiated and approved by you in your wallet.</p>
+            <p>SHIBA RUG CHECKER is an educational research tool for people new to memecoins and experienced traders alike. It does not accept deposits, buy or sell crypto, or hold your funds. Connect a wallet to view its SOL balance and detected memecoin holdings; your assets remain in your wallet. Any optional wallet transaction, such as a donation, must be initiated and approved by you in your wallet.</p>
           </aside>
           <button type="button" class="landing-intro-action" @click="activePage = 'markets'">EXPLORE LIVE MARKETS <span aria-hidden="true">↗</span></button>
         </section>
@@ -1289,10 +1302,10 @@ onUnmounted(() => {
         <section class="landing-platform" aria-labelledby="landing-platform-title">
           <div class="landing-section-heading">
             <div>
-              <div class="scan-eyebrow"><span></span> THE COBRA MEMESCOPE PLATFORM</div>
+              <div class="scan-eyebrow"><span></span> THE SHIBA RUG CHECKER PLATFORM</div>
               <h2 id="landing-platform-title">One risk desk for the memecoin market.</h2>
             </div>
-            <p>Cobra MemeScope brings discovery, market context, contract screening, and personal tracking together so users can investigate faster and make more informed decisions.</p>
+            <p>SHIBA RUG CHECKER brings discovery, market context, contract screening, and personal tracking together so users can investigate faster and make more informed decisions.</p>
           </div>
           <div class="landing-feature-grid">
             <article>
@@ -1325,7 +1338,7 @@ onUnmounted(() => {
         <section class="landing-roadmap" aria-labelledby="landing-roadmap-title">
           <div class="landing-section-heading roadmap-heading">
             <div>
-              <div class="scan-eyebrow"><span></span> COBRA MEMESCOPE ROADMAP</div>
+              <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ROADMAP</div>
               <h2 id="landing-roadmap-title">Built for the next stage of research.</h2>
             </div>
             <p>Shipping in focused stages so every new signal improves discovery, clarity, and decision support without overstating certainty.</p>
@@ -1354,29 +1367,29 @@ onUnmounted(() => {
           </div>
           <div class="cobra-token-launch" role="status">
             <div>
-              <span>COBRA MEMESCOPE TOKEN</span>
-              <strong>$COBRA</strong>
+              <span>SHIBA RUG CHECKER TOKEN</span>
+              <strong>$SHIBA</strong>
             </div>
-            <p>The Cobra MemeScope community coin is launching soon. Launch timing and official contract details will be announced through verified Cobra MemeScope channels only.</p>
+            <p>The SHIBA RUG CHECKER community coin is launching soon. Launch timing and official contract details will be announced through verified SHIBA RUG CHECKER channels only.</p>
             <b>LAUNCHING SOON</b>
           </div>
           <div class="cobra-referral-rewards">
             <div>
-              <span>COBRA COMMUNITY REWARDS</span>
+              <span>SHIBA RUG CHECKER COMMUNITY REWARDS</span>
               <strong>Invite friends. Earn points. Unlock more.</strong>
             </div>
-            <p>Earn <b>500 points for every successful friend invitation</b>. Rewards can be converted to $COBRA after launch and used to join selected Cobra MemeScope community events, drops, and experiences.</p>
+            <p>Earn <b>500 points for every successful friend invitation</b>. Rewards can be converted to $SHIBA after launch and used to join selected SHIBA RUG CHECKER community events, drops, and experiences.</p>
           </div>
           <small>Roadmap timing is subject to provider availability, data quality, testing, and product priorities.</small>
         </section>
 
         <section class="mobile-install-card" aria-labelledby="mobile-install-title">
           <div class="mobile-install-copy">
-            <div class="scan-eyebrow"><span></span> COBRA MEMESCOPE ON MOBILE</div>
+            <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ON MOBILE</div>
             <h2 id="mobile-install-title">Your risk desk, in your pocket.</h2>
-            <p>Download the Android app or add Cobra MemeScope to your iPhone home screen.</p>
+            <p>Download the Android app or add SHIBA RUG CHECKER to your iPhone home screen.</p>
             <button type="button" class="mobile-install-button" :disabled="isPwaInstalled" @click="installMemeScopeApp">
-              {{ isPwaInstalled ? 'COBRA MEMESCOPE IS INSTALLED' : 'INSTALL COBRA MEMESCOPE' }}
+              {{ isPwaInstalled ? 'SHIBA RUG CHECKER IS INSTALLED' : 'INSTALL SHIBA RUG CHECKER' }}
               <span aria-hidden="true">{{ isPwaInstalled ? '✓' : '↓' }}</span>
             </button>
             <p v-if="installMessage" class="mobile-install-message" role="status">{{ installMessage }}</p>
@@ -1385,7 +1398,7 @@ onUnmounted(() => {
             <img
               class="mobile-install-phone-animation"
               src="/phone-animation.png"
-              alt="Cobra MemeScope phone preview"
+              alt="SHIBA RUG CHECKER phone preview"
             />
           </div>
         </section>
@@ -1504,7 +1517,7 @@ onUnmounted(() => {
         </template>
       </section>
 
-      <footer class="scanner-footer"><span>COBRA MEMESCOPE <b>/</b> ON-CHAIN RISK DESK</span><span>Independent signals. Always verify on-chain.</span></footer>
+      <footer class="scanner-footer"><span>SHIBA RUG CHECKER <b>/</b> ON-CHAIN RISK DESK</span><span>Independent signals. Always verify on-chain.</span></footer>
     </main>
     <MarketCoinDetail :coin="selectedMarketCoin" @close="selectedMarketCoin = null" @scan="scanTrendingCoin" />
     <CoinMarketDetail :coin="selectedListedCoin" @close="selectedListedCoin = null" />
@@ -1515,12 +1528,12 @@ onUnmounted(() => {
     <div class="banned-access-backdrop">
       <div class="banned-access-card" role="alertdialog" aria-modal="true" aria-labelledby="banned-user-title">
         <div class="banned-access-crest" aria-hidden="true">
-          <img src="/icons/cobra-192.png" alt="" />
+          <img src="/icons/shiba-rug-checker-192.png" alt="" />
           <span class="banned-access-slash"></span>
           <span class="banned-access-alert">!</span>
         </div>
         <h1 id="banned-user-title">You're <span>Banned</span></h1>
-        <p class="banned-access-subline">of <strong>Cobra Memescope</strong></p>
+        <p class="banned-access-subline">of <strong>SHIBA RUG CHECKER</strong></p>
         <div class="banned-access-panel">
           <div class="banned-access-panel-header">
             <span class="banned-access-warning" aria-hidden="true">!</span>

@@ -68,7 +68,7 @@ const banReason = ref('')
 const userSaving = ref(false)
 let userLoadSequence = 0
 let userRefreshTimer: number | undefined
-const eventForm = reactive({ badge: '', title: '', description: '', eventDate: '', cta: '', imageUrl: '' })
+const eventForm = reactive({ badge: '', title: '', description: '', eventDate: '', cta: '', linkUrl: '', imageUrl: '' })
 const rewardTasks = ref<CobraTask[]>([])
 const rewardSupply = ref(17_000_000)
 const rewardRemaining = ref(17_000_000)
@@ -79,20 +79,20 @@ const rewardTaskForm = reactive({
 const rewardSubmissions = ref<any[]>([])
 const editingRewardTaskId = ref<string | null>(null)
 const themeOptions: { id: SeasonalTheme; label: string; description: string; icon: string }[] = [
-  { id: 'none', label: 'Default', description: 'Keep the standard Cobra MemeScope background.', icon: '◐' },
+  { id: 'none', label: 'Default', description: 'Keep the standard SHIBA RUG CHECKER background.', icon: '◐' },
   { id: 'christmas', label: 'Christmas · Santa Claus', description: 'A snowy Christmas village under the northern lights.', icon: '🎅' },
   { id: 'halloween', label: 'Halloween', description: 'A moonlit haunted-castle background with spooky accents.', icon: '🎃' },
   { id: 'new-year', label: 'New Year', description: 'Golden midnight fireworks and a celebratory skyline.', icon: '🎆' },
 ]
 const previewEvents: LandingEvent[] = [
-  { id: 'preview-launch-night', badge: 'LIVE EVENT', title: 'Cobra MemeScope Launch Night', description: 'Track the newest pairs, liquidity shifts, and risk signals before the next wave hits.', eventDate: 'Nov 14 · 6:30 PM', cta: 'Explore market pulse', imageUrl: '', displayOrder: 0 },
-  { id: 'preview-alpha-brief', badge: 'COMMUNITY DROP', title: 'Solana alpha brief', description: 'Fresh token screening, holder risk snapshots, and launch desk intel for active communities.', eventDate: 'Nov 18 · 8:00 PM', cta: 'Join the briefing', imageUrl: '', displayOrder: 1 },
-  { id: 'preview-contract-review', badge: 'RISK REPORT', title: 'Contract review masterclass', description: 'Learn how to read holder concentration, creator controls, and live liquidity risk at a glance.', eventDate: 'Nov 21 · 4:00 PM', cta: 'See the event', imageUrl: '', displayOrder: 2 },
+  { id: 'preview-launch-night', badge: 'LIVE EVENT', title: 'SHIBA RUG CHECKER Launch Night', description: 'Track the newest pairs, liquidity shifts, and risk signals before the next wave hits.', eventDate: 'Nov 14 · 6:30 PM', cta: 'Explore market pulse', linkUrl: '', imageUrl: '', displayOrder: 0 },
+  { id: 'preview-alpha-brief', badge: 'COMMUNITY DROP', title: 'Solana alpha brief', description: 'Fresh token screening, holder risk snapshots, and launch desk intel for active communities.', eventDate: 'Nov 18 · 8:00 PM', cta: 'Join the briefing', linkUrl: '', imageUrl: '', displayOrder: 1 },
+  { id: 'preview-contract-review', badge: 'RISK REPORT', title: 'Contract review masterclass', description: 'Learn how to read holder concentration, creator controls, and live liquidity risk at a glance.', eventDate: 'Nov 21 · 4:00 PM', cta: 'See the event', linkUrl: '', imageUrl: '', displayOrder: 2 },
 ]
 
 function clearForm() {
   editingId.value = null
-  Object.assign(eventForm, { badge: '', title: '', description: '', eventDate: '', cta: '', imageUrl: '' })
+  Object.assign(eventForm, { badge: '', title: '', description: '', eventDate: '', cta: '', linkUrl: '', imageUrl: '' })
 }
 
 function editEvent(event: LandingEvent) {
@@ -163,7 +163,7 @@ async function loadDashboard() {
       rewardRemaining.value = rewards.remainingSupply
       rewardSubmissions.value = await fetchAdminRewardSubmissions(props.token)
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Could not load Cobra rewards.'
+      error.value = cause instanceof Error ? cause.message : 'Could not load SHIBA RUG CHECKER rewards.'
     }
   } catch (cause) {
     events.value = previewEvents.map((event) => ({ ...event }))
@@ -194,9 +194,9 @@ async function createRewardTask() {
     rewardTaskForm.actionUrl = ''
     rewardTaskForm.verification = 'manual'
     editingRewardTaskId.value = null
-    notice.value = wasEditing ? 'Cobra task updated.' : 'Cobra task published.'
+    notice.value = wasEditing ? 'SHIBA RUG CHECKER task updated.' : 'SHIBA RUG CHECKER task published.'
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not create the Cobra task.'
+    error.value = cause instanceof Error ? cause.message : 'Could not create the SHIBA RUG CHECKER task.'
   } finally {
     saving.value = false
   }
@@ -234,9 +234,9 @@ async function removeRewardTask(task: CobraTask) {
     await deleteAdminRewardTask(props.token, task.id)
     rewardTasks.value = rewardTasks.value.filter((entry) => entry.id !== task.id)
     if (editingRewardTaskId.value === task.id) cancelRewardTaskEdit()
-    notice.value = 'Cobra task deleted.'
+    notice.value = 'SHIBA RUG CHECKER task deleted.'
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not delete the Cobra task.'
+    error.value = cause instanceof Error ? cause.message : 'Could not delete the SHIBA RUG CHECKER task.'
   } finally {
     saving.value = false
   }
@@ -490,12 +490,12 @@ onUnmounted(() => {
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'staff' }" :aria-current="activeSection === 'staff' ? 'page' : undefined" @click="activeSection = 'staff'"><span>03</span> Staff access</button>
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'invites' }" :aria-current="activeSection === 'invites' ? 'page' : undefined" @click="openInviteSection"><span>04</span> Invite leaderboard</button>
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'users' }" :aria-current="activeSection === 'users' ? 'page' : undefined" @click="openUserSection('users')"><span>05</span> User directory</button>
-        <button type="button" :class="{ active: activeSection === 'rewards' }" :aria-current="activeSection === 'rewards' ? 'page' : undefined" @click="activeSection = 'rewards'"><span>06</span> Cobra points</button>
+        <button type="button" :class="{ active: activeSection === 'rewards' }" :aria-current="activeSection === 'rewards' ? 'page' : undefined" @click="activeSection = 'rewards'"><span>06</span> SHIBA RUG CHECKER points</button>
       </nav>
 
       <section v-if="activeSection === 'rewards'" class="admin-theme-panel" aria-labelledby="admin-rewards-title">
         <div class="admin-section-head">
-          <div><span>17M POINTS ECOSYSTEM</span><h2 id="admin-rewards-title">Cobra rewards tasks</h2></div>
+          <div><span>17M POINTS ECOSYSTEM</span><h2 id="admin-rewards-title">SHIBA RUG CHECKER rewards tasks</h2></div>
         </div>
         <div class="admin-reward-supply">
           <div><span>TOTAL SUPPLY</span><strong>{{ rewardSupply.toLocaleString() }}</strong></div>
@@ -504,7 +504,7 @@ onUnmounted(() => {
         </div>
         <form class="admin-event-form admin-reward-form" @submit.prevent="createRewardTask">
           <div class="admin-section-head"><div><span>{{ editingRewardTaskId ? 'UPDATE MISSION' : 'CREATE MISSION' }}</span><h2>{{ editingRewardTaskId ? 'Edit task' : 'New task' }}</h2></div><button v-if="editingRewardTaskId" type="button" class="admin-cancel" @click="cancelRewardTaskEdit">CANCEL</button></div>
-          <label>Task title<input v-model="rewardTaskForm.title" maxlength="120" required placeholder="Follow Cobra MemeScope" /></label>
+          <label>Task title<input v-model="rewardTaskForm.title" maxlength="120" required placeholder="Follow SHIBA RUG CHECKER" /></label>
           <label>Description<textarea v-model="rewardTaskForm.description" maxlength="500" rows="4" required placeholder="Explain what users need to do" /></label>
           <label>Points reward<input v-model.number="rewardTaskForm.points" type="number" min="1" max="100000" required /></label>
           <label>Task type<select v-model="rewardTaskForm.taskType"><option value="general">General task</option><option value="social">Social media task</option></select></label>
@@ -550,6 +550,7 @@ onUnmounted(() => {
           <label>Title<input v-model="eventForm.title" maxlength="140" required placeholder="Event title" /></label>
           <label>Description<textarea v-model="eventForm.description" maxlength="1000" rows="4" required placeholder="Describe the event" /></label>
           <div class="admin-form-pair"><label>Date / time<input v-model="eventForm.eventDate" maxlength="100" placeholder="Nov 14 · 6:30 PM" /></label><label>Button text<input v-model="eventForm.cta" maxlength="80" required placeholder="Explore event" /></label></div>
+          <label>Button link <small>When visitors click the event button, open this website. Leave blank to move to the next event.</small><input v-model="eventForm.linkUrl" type="url" maxlength="2048" placeholder="https://example.com/event" /></label>
           <div class="admin-image-picker">
             <span class="admin-image-label">Event photo <small>Choose a photo from your device. JPEG, PNG, WebP, or GIF · up to 5 MB.</small></span>
             <input ref="imageInput" class="admin-image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Choose an event photo from your device" :disabled="!databaseReady || imageUploading" @change="uploadEventImage" />
@@ -694,6 +695,17 @@ onUnmounted(() => {
 .admin-reward-supply span { color: #74806c; font-size: 8px; font-weight: 800; letter-spacing: .08em; }
 .admin-reward-supply strong { color: #35442f; font-size: 18px; }
 .admin-reward-form { margin-top: 14px; }
+.admin-reward-submissions { display: grid; gap: 8px; margin: 14px; }
+.admin-reward-submission { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; padding: 12px; border: 1px solid #d8ddd2; background: #f8faf5; }
+.admin-reward-submission > div { display: grid; min-width: 0; gap: 4px; }
+.admin-reward-submission > div > strong { overflow-wrap: anywhere; color: #30382e; font-size: 11px; }
+.admin-reward-submission > div > small { overflow-wrap: anywhere; color: #747d70; font-size: 8px; }
+.admin-reward-submission > div > a { display: block; min-width: 0; overflow-wrap: anywhere; color: #5573a4; font-size: 8px; line-height: 1.45; text-decoration: underline; text-underline-offset: 2px; }
+.admin-reward-submission > div > a:last-child { color: #4f6b3a; }
+.admin-reward-submission > span { flex: 0 0 auto; color: #617d2f; font-size: 10px; font-weight: 800; white-space: nowrap; }
+.admin-reward-submission > button { min-height: 32px; padding: 0 10px; border: 1px solid #ccd4c4; background: transparent; color: #53634b; font-size: 9px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.admin-reward-submission > button.admin-delete { border-color: #dfb1a8; color: #a54d3d; }
+.admin-reward-submission > button:disabled { cursor: wait; opacity: .6; }
 .admin-reward-task-list { display: grid; gap: 8px; margin: 14px; }
 .admin-reward-task-list article { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #d8ddd2; background: #f8faf5; }
 .admin-reward-task-list article div { display: grid; gap: 4px; }
@@ -739,6 +751,6 @@ onUnmounted(() => {
 .admin-content-page { max-width: 1160px; margin: 0 auto; padding: 37px 0 24px; }.admin-content-head { display: flex; align-items: end; justify-content: space-between; gap: 18px; padding-bottom: 22px; border-bottom: 1px solid #d9ddd4; }.admin-content-eyebrow { display: flex; align-items: center; gap: 8px; color: #737c6f; font-family: 'DM Mono', monospace; font-size: 8px; letter-spacing: .9px; }.admin-content-eyebrow > span { width: 8px; height: 8px; border-radius: 50%; background: #d9ef6e; }.admin-content-eyebrow b { color: #adb3a8; font-weight: 400; }.admin-content-head h1 { margin-top: 12px; color: #20261e; font-family: Manrope, sans-serif; font-size: 34px; font-weight: 800; }.admin-content-head h1 em { color: #879744; font-style: normal; }.admin-content-head p { margin-top: 7px; color: #7d8579; font-size: 10px; }.admin-refresh { width: 32px; height: 32px; border: 1px solid #dce0d7; background: #fff; color: #606b5a; font-size: 17px; }.admin-content-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); gap: 16px; margin-top: 18px; align-items: start; }.admin-event-list,.admin-event-form,.admin-staff-section,.admin-theme-panel { min-width: 0; border: 1px solid #dce0d7; background: #fff; }.admin-section-head { display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-bottom: 1px solid #e5e8e1; }.admin-section-head > div > span { color: #81897d; font-family: 'DM Mono', monospace; font-size: 7px; letter-spacing: .6px; }.admin-section-head h2 { margin-top: 4px; color: #30382e; font-family: Manrope, sans-serif; font-size: 14px; }.admin-section-head h2 small { margin-left: 5px; color: #828a7e; font: 9px 'DM Mono', monospace; }.admin-primary { min-height: 31px; padding: 0 10px; background: #273126; color: #f4f6ed; font: 8px 'DM Mono', monospace; }.admin-primary:hover { background: #394734; }.admin-primary:disabled { opacity: .6; }.admin-event-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 11px 13px; border-bottom: 1px solid #eef0eb; }.admin-event-row:last-of-type { border-bottom: 0; }.admin-event-row > img,.admin-event-placeholder { display: grid; width: 54px; height: 54px; place-items: center; background: #edf2df; color: #607149; object-fit: cover; font: 11px Manrope, sans-serif; }.admin-event-copy { display: grid; min-width: 0; gap: 4px; }.admin-event-copy > span { color: #81897d; font: 7px 'DM Mono', monospace; }.admin-event-copy > strong { overflow: hidden; color: #30382e; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }.admin-event-copy > small { display: -webkit-box; overflow: hidden; color: #828a7e; font-size: 8px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }.admin-row-actions { display: flex; gap: 5px; }.admin-row-actions button,.admin-cancel { min-height: 27px; padding: 0 7px; border: 1px solid #dce0d7; background: #fff; color: #56604f; font: 7px 'DM Mono', monospace; }.admin-row-actions .admin-delete,.admin-staff-row .admin-delete { color: #9b473d; }.admin-empty { padding: 24px 16px; color: #848b80; font-size: 9px; }.admin-event-form { display: grid; gap: 12px; padding-bottom: 14px; scroll-margin-top: 20px; }.admin-event-form > label,.admin-form-pair label { display: grid; gap: 5px; padding: 0 14px; color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-event-form input,.admin-event-form textarea,.admin-staff-form input { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #dce0d7; outline: 0; background: #fbfcf9; color: #313a2f; font: 10px 'DM Sans', sans-serif; }.admin-event-form textarea { resize: vertical; line-height: 1.5; }.admin-event-form input:focus,.admin-event-form textarea:focus,.admin-staff-form input:focus { border-color: #859743; box-shadow: 0 0 0 2px rgb(219 244 106 / 24%); }.admin-event-form label > small { color: #8a9186; font: 8px 'DM Sans', sans-serif; }.admin-form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }.admin-image-preview { width: calc(100% - 28px); max-height: 150px; justify-self: center; object-fit: cover; }.admin-save { margin: 0 14px; }.admin-message { display: grid; gap: 5px; margin-top: 12px; padding: 11px 13px; font-size: 9px; }.admin-error { border: 1px solid #e7c7c0; background: #fbefec; color: #813a31; }.admin-error span { color: #8d5149; }.admin-notice { border: 1px solid #d3dfc4; background: #f2f7e9; color: #526943; }.admin-loading { display: flex; align-items: center; gap: 10px; padding: 25px 0; color: #6f786a; font-size: 10px; }.admin-staff-section { margin-top: 16px; }.admin-staff-note { padding: 11px 14px 0; color: #7d8579; font-size: 9px; line-height: 1.5; }.admin-staff-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 12px 14px; }.admin-staff-form label { grid-column: 1 / -1; color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-staff-form input { height: 33px; }.admin-staff-row { display: grid; grid-template-columns: minmax(0, 1fr) 60px auto; align-items: center; gap: 12px; padding: 9px 14px; border-top: 1px solid #eef0eb; }.admin-staff-row code { overflow: hidden; color: #56604f; font-size: 9px; text-overflow: ellipsis; }.admin-staff-row > small { color: #7d8579; font: 7px 'DM Mono', monospace; }.admin-staff-row .admin-row-actions { min-height: 27px; border: 1px solid #dce0d7; background: #fff; color: #9b473d; font: 7px 'DM Mono', monospace; }
 .admin-users-section { margin-top: 16px; border: 1px solid #dce0d7; background: #fff; }.admin-user-search { display: flex; align-items: end; gap: 8px; padding: 12px 14px; }.admin-user-search label { display: grid; flex: 1; gap: 5px; color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-user-search input,.admin-ban-dialog textarea { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #dce0d7; outline: 0; background: #fbfcf9; color: #313a2f; font: 10px 'DM Sans', sans-serif; }.admin-user-search input:focus,.admin-ban-dialog textarea:focus { border-color: #859743; box-shadow: 0 0 0 2px rgb(219 244 106 / 24%); }.admin-user-table-wrap { overflow-x: auto; }.admin-user-table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; }.admin-user-table th { padding: 9px 12px; background: #f5f7f2; color: #798273; font: 7px 'DM Mono', monospace; letter-spacing: .04em; text-transform: uppercase; }.admin-user-table td { padding: 11px 12px; border-top: 1px solid #eef0eb; color: #4a5444; font-size: 9px; vertical-align: top; }.admin-user-table td:first-child { max-width: 260px; }.admin-user-table td > strong,.admin-user-table td > small { display: block; overflow-wrap: anywhere; }.admin-user-table td > strong { color: #30382e; font-size: 9px; }.admin-user-table td > small { margin-top: 4px; color: #848b80; font: 7px 'DM Mono', monospace; }.admin-user-table .admin-empty { text-align: center; }.admin-user-status { display: inline-flex; padding: 4px 6px; border-radius: 20px; font: 7px 'DM Mono', monospace; }.admin-user-status.active { background: #edf4e5; color: #54713e; }.admin-user-status.banned { background: #f9e9e6; color: #9b473d; }.admin-user-table td > .admin-user-reason { max-width: 240px; color: #9b473d; font: 8px 'DM Sans', sans-serif; line-height: 1.4; }.admin-user-action { min-height: 28px; padding: 0 9px; border: 1px solid #dce0d7; background: #fff; font: 7px 'DM Mono', monospace; cursor: pointer; }.admin-user-action:disabled { cursor: wait; opacity: .6; }.admin-user-ban { border-color: #e3c2bd; background: #fbefec; color: #973f35; }.admin-user-unban { border-color: #d3dfc4; background: #f2f7e9; color: #526943; }.admin-user-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid #eef0eb; color: #7d8579; font-size: 8px; }.admin-user-pagination > div { display: flex; gap: 7px; }.admin-user-pagination button:disabled,.admin-ban-actions button:disabled { cursor: not-allowed; opacity: .5; }.admin-ban-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(17 22 17 / 62%); }.admin-ban-dialog { display: grid; width: min(100%, 440px); gap: 10px; padding: 20px; border: 1px solid #dce0d7; background: #fff; box-shadow: 0 18px 60px rgb(0 0 0 / 24%); }.admin-ban-dialog > span { color: #9b473d; font: 8px 'DM Mono', monospace; letter-spacing: .08em; }.admin-ban-dialog h3 { color: #30382e; font: 700 18px Manrope, sans-serif; }.admin-ban-dialog p { color: #70796d; font-size: 10px; line-height: 1.5; }.admin-ban-dialog label { color: #5d6757; font: 8px 'DM Mono', monospace; }.admin-ban-dialog textarea { resize: vertical; }.admin-ban-dialog > small { color: #848b80; font-size: 8px; text-align: right; }.admin-ban-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 @media (max-width: 900px) { .admin-content-layout { grid-template-columns: 1fr; } }
-@media (max-width: 650px) { .admin-content-page { padding-top: 24px; }.admin-content-head h1 { font-size: 27px; }.admin-content-head p { max-width: 270px; line-height: 1.5; }.admin-event-row { grid-template-columns: 42px minmax(0, 1fr); }.admin-event-row > img,.admin-event-placeholder { width: 42px; height: 42px; }.admin-event-row .admin-row-actions { grid-column: 2; }.admin-form-pair { grid-template-columns: 1fr; }.admin-staff-form { grid-template-columns: 1fr; }.admin-staff-form label { grid-column: 1; }.admin-staff-row { grid-template-columns: minmax(0, 1fr) auto; }.admin-staff-row > small { display: none; }.admin-staff-row .admin-row-actions { grid-column: 2; }.admin-user-search { align-items: stretch; flex-wrap: wrap; }.admin-user-search label { flex-basis: 100%; }.admin-user-search .admin-primary { flex: 1; } }
+@media (max-width: 650px) { .admin-content-page { padding-top: 24px; }.admin-content-head h1 { font-size: 27px; }.admin-content-head p { max-width: 270px; line-height: 1.5; }.admin-event-row { grid-template-columns: 42px minmax(0, 1fr); }.admin-event-row > img,.admin-event-placeholder { width: 42px; height: 42px; }.admin-event-row .admin-row-actions { grid-column: 2; }.admin-form-pair { grid-template-columns: 1fr; }.admin-staff-form { grid-template-columns: 1fr; }.admin-staff-form label { grid-column: 1; }.admin-staff-row { grid-template-columns: minmax(0, 1fr) auto; }.admin-staff-row > small { display: none; }.admin-staff-row .admin-row-actions { grid-column: 2; }.admin-user-search { align-items: stretch; flex-wrap: wrap; }.admin-user-search label { flex-basis: 100%; }.admin-user-search .admin-primary { flex: 1; }.admin-reward-submission { grid-template-columns: minmax(0, 1fr) auto; }.admin-reward-submission > div { grid-column: 1 / -1; }.admin-reward-submission > span { grid-column: 1 / -1; }.admin-reward-submission > button { width: 100%; }.admin-reward-supply { grid-template-columns: 1fr; }.admin-reward-task-list article { align-items: flex-start; flex-direction: column; }.admin-reward-task-side { width: 100%; flex-wrap: wrap; }.admin-reward-task-side button { flex: 1; } }
 @media (max-width: 540px) { .admin-theme-options { grid-template-columns: 1fr; }.admin-theme-panel > .admin-section-head { align-items: flex-start; flex-direction: column; }.admin-theme-panel > .admin-section-head .admin-primary { width: 100%; } }
 </style>

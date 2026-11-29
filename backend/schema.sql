@@ -97,11 +97,15 @@ CREATE TABLE IF NOT EXISTS landing_events (
   description TEXT NOT NULL,
   event_date TEXT NOT NULL DEFAULT '',
   cta TEXT NOT NULL DEFAULT 'Explore event',
+  link_url TEXT NOT NULL DEFAULT '',
   image_url TEXT NOT NULL DEFAULT '',
   display_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE landing_events
+  ADD COLUMN IF NOT EXISTS link_url TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS landing_event_images (
   id UUID PRIMARY KEY,

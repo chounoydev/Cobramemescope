@@ -1,19 +1,52 @@
 import { pool, query } from '../db.js'
 
-export const PROMOTION_SOL_PRICE = 0.5
+export const PROMOTION_BASE_PRICE_USD = 10
 const PROMOTION_PERIOD_DAYS = 21
 const USDC_MINT = process.env.SOLANA_USDC_MINT || 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 const USDT_MINT = process.env.SOLANA_USDT_MINT || 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+const solPriceCacheTtlMs = 60_000
 
 let promotionsTableSetup
+let solPriceCache
 
-export function promotionPrice(days) {
+export function promotionPriceUsd(days) {
   const safeDays = Math.max(PROMOTION_PERIOD_DAYS, Math.min(365, Math.floor(Number(days) || PROMOTION_PERIOD_DAYS)))
-  return Math.round((PROMOTION_PRICE_FOR_DAYS(safeDays)) * 100) / 100
+  return Math.round((PROMOTION_BASE_PRICE_USD * safeDays / PROMOTION_PERIOD_DAYS) * 100) / 100
 }
 
-function PROMOTION_PRICE_FOR_DAYS(days) {
-  return PROMOTION_SOL_PRICE * Math.ceil(days / PROMOTION_PERIOD_DAYS)
+export function promotionPriceSol(days, solPriceUsd) {
+  if (!Number.isFinite(solPriceUsd) || solPriceUsd <= 0) {
+    throw new Error('A valid SOL/USD rate is required to calculate promotion pricing.')
+  }
+  return Math.ceil((promotionPriceUsd(days) / solPriceUsd) * 1_000_000) / 1_000_000
+}
+
+export function promotionPriceAmount(days, currency, solPriceUsd) {
+  if (currency === 'SOL') return promotionPriceSol(days, solPriceUsd)
+  if (currency === 'USDT' || currency === 'USDC') return promotionPriceUsd(days)
+  throw new Error('Unsupported promotion payment currency.')
+}
+
+export async function getSolPriceUsd() {
+  if (solPriceCache && Date.now() - solPriceCache.fetchedAt < solPriceCacheTtlMs) {
+    return solPriceCache.price
+  }
+
+  const url = new URL('https://api.coingecko.com/api/v3/simple/price')
+  url.search = new URLSearchParams({ ids: 'solana', vs_currencies: 'usd' }).toString()
+  const headers = { accept: 'application/json' }
+  if (process.env.COINGECKO_DEMO_API_KEY) {
+    headers['x-cg-demo-api-key'] = process.env.COINGECKO_DEMO_API_KEY
+  }
+
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) })
+  if (!response.ok) throw new Error(`SOL/USD pricing is temporarily unavailable (market provider returned ${response.status}).`)
+  const payload = await response.json()
+  const price = Number(payload?.solana?.usd)
+  if (!Number.isFinite(price) || price <= 0) throw new Error('Market provider returned an invalid SOL/USD price.')
+
+  solPriceCache = { price, fetchedAt: Date.now() }
+  return price
 }
 
 export async function ensurePromotionTables() {
@@ -67,7 +100,7 @@ export async function rpc(method, params = []) {
   return payload.result
 }
 
-export async function verifyPromotionPayment({ signature, currency, expectedSol }) {
+export async function verifyPromotionPayment({ signature, currency, expectedAmount }) {
   const transaction = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }])
   if (!transaction) return false
   if (transaction.meta?.err) return false
@@ -79,7 +112,7 @@ export async function verifyPromotionPayment({ signature, currency, expectedSol 
     const recipientIndex = accountKeys.indexOf(recipient)
     if (recipientIndex < 0) return false
     const delta = Number(transaction.meta.postBalances[recipientIndex] || 0) - Number(transaction.meta.preBalances[recipientIndex] || 0)
-    const requiredLamports = Math.round(expectedSol * 1_000_000_000)
+    const requiredLamports = Math.round(expectedAmount * 1_000_000_000)
     return delta >= requiredLamports
   }
 
@@ -89,7 +122,7 @@ export async function verifyPromotionPayment({ signature, currency, expectedSol 
     const preBalance = transaction.meta.preTokenBalances?.find((balance) => balance.accountIndex === postBalance.accountIndex && balance.mint === mint)
     const before = Number(preBalance?.uiTokenAmount?.uiAmount || 0)
     const after = Number(postBalance.uiTokenAmount?.uiAmount || 0)
-    if (after - before >= expectedSol) return true
+    if (after - before >= expectedAmount) return true
   }
   return false
 }

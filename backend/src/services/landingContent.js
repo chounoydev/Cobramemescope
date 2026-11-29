@@ -8,6 +8,7 @@ const defaultEvents = [
     description: 'Track the newest pairs, liquidity shifts, and risk signals before the next wave hits.',
     eventDate: 'Nov 14 · 6:30 PM',
     cta: 'Explore market pulse',
+    linkUrl: '',
     imageUrl: '',
   },
   {
@@ -16,6 +17,7 @@ const defaultEvents = [
     description: 'Fresh token screening, holder risk snapshots, and launch desk intel for active communities.',
     eventDate: 'Nov 18 · 8:00 PM',
     cta: 'Join the briefing',
+    linkUrl: '',
     imageUrl: '',
   },
   {
@@ -24,6 +26,7 @@ const defaultEvents = [
     description: 'Learn how to read holder concentration, creator controls, and live liquidity risk at a glance.',
     eventDate: 'Nov 21 · 4:00 PM',
     cta: 'See the event',
+    linkUrl: '',
     imageUrl: '',
   },
 ]
@@ -44,12 +47,14 @@ export async function ensureContentTables() {
       description TEXT NOT NULL,
       event_date TEXT NOT NULL DEFAULT '',
       cta TEXT NOT NULL DEFAULT 'Explore event',
+      link_url TEXT NOT NULL DEFAULT '',
       image_url TEXT NOT NULL DEFAULT '',
       display_order INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `)
+  await query("ALTER TABLE landing_events ADD COLUMN IF NOT EXISTS link_url TEXT NOT NULL DEFAULT ''")
   await query(`
     CREATE TABLE IF NOT EXISTS landing_event_images (
       id UUID PRIMARY KEY,
@@ -62,9 +67,9 @@ export async function ensureContentTables() {
   if (existing.rowCount === 0) {
     for (const [index, event] of defaultEvents.entries()) {
       await query(
-        `INSERT INTO landing_events (badge, title, description, event_date, cta, image_url, display_order)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [event.badge, event.title, event.description, event.eventDate, event.cta, event.imageUrl, index],
+        `INSERT INTO landing_events (badge, title, description, event_date, cta, link_url, image_url, display_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [event.badge, event.title, event.description, event.eventDate, event.cta, event.linkUrl, event.imageUrl, index],
       )
     }
   }
@@ -97,6 +102,7 @@ function mapEvent(row) {
     description: row.description,
     eventDate: row.event_date,
     cta: row.cta,
+    linkUrl: row.link_url || '',
     imageUrl: row.image_url,
     displayOrder: row.display_order,
   }
@@ -113,19 +119,19 @@ export async function saveLandingEvent(event, id = null) {
   if (id) {
     const result = await query(
       `UPDATE landing_events
-       SET badge = $1, title = $2, description = $3, event_date = $4, cta = $5, image_url = $6, updated_at = NOW()
-       WHERE id = $7
+       SET badge = $1, title = $2, description = $3, event_date = $4, cta = $5, link_url = $6, image_url = $7, updated_at = NOW()
+       WHERE id = $8
        RETURNING *`,
-      [event.badge, event.title, event.description, event.eventDate, event.cta, event.imageUrl, id],
+      [event.badge, event.title, event.description, event.eventDate, event.cta, event.linkUrl, event.imageUrl, id],
     )
     return result.rows[0] ? mapEvent(result.rows[0]) : null
   }
 
   const result = await query(
-    `INSERT INTO landing_events (badge, title, description, event_date, cta, image_url, display_order)
-     VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT MAX(display_order) + 1 FROM landing_events), 0))
+    `INSERT INTO landing_events (badge, title, description, event_date, cta, link_url, image_url, display_order)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE((SELECT MAX(display_order) + 1 FROM landing_events), 0))
      RETURNING *`,
-    [event.badge, event.title, event.description, event.eventDate, event.cta, event.imageUrl],
+    [event.badge, event.title, event.description, event.eventDate, event.cta, event.linkUrl, event.imageUrl],
   )
   return mapEvent(result.rows[0])
 }

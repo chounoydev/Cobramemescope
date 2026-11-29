@@ -152,6 +152,7 @@ export type LandingEvent = {
   description: string
   eventDate: string
   cta: string
+  linkUrl: string
   imageUrl: string
   displayOrder: number
 }
@@ -272,13 +273,26 @@ export type DailyLoginReward = {
   alreadyClaimed?: boolean
 }
 
+export type PromotionCurrency = 'SOL' | 'USDT' | 'USDC'
+
 export type PromotionOptions = {
   receiver: string
   baseDays: number
-  basePriceSol: number
+  basePriceUsd: number
   periodDays: number
   maxDays: number
-  currencies: string[]
+  currency: PromotionCurrency
+  currencies: PromotionCurrency[]
+  solPriceUsd: number
+}
+
+export type TokenPromotionOrder = {
+  id: string | number
+  days: number
+  currency: PromotionCurrency
+  priceAmount: number
+  priceUsd: number
+  solPriceUsd: number
 }
 
 export async function fetchPromotionOptions(): Promise<PromotionOptions> {
@@ -297,14 +311,14 @@ export async function createTokenPromotion(token: string, promotion: {
   socialUrl?: string
   description: string
   days: number
-  currency: string
-}): Promise<any> {
+  currency: PromotionCurrency
+}): Promise<TokenPromotionOrder> {
   const response = await fetch(`${apiBaseUrl}/api/promotions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(promotion),
   })
-  const payload = await readApiResponse<{ promotion?: any; error?: string }>(response, 'Could not create this promotion.')
+  const payload = await readApiResponse<{ promotion?: TokenPromotionOrder; error?: string }>(response, 'Could not create this promotion.')
   if (!response.ok || !payload.promotion) throw new Error(payload.error || 'Could not create this promotion.')
   return payload.promotion
 }
@@ -320,7 +334,7 @@ export async function uploadTokenPromotionImage(token: string, file: File): Prom
   return payload.url.startsWith('http') ? payload.url : `${apiBaseUrl}${payload.url}`
 }
 
-export async function verifyTokenPromotionPayment(token: string, promotionId: string, signature: string): Promise<void> {
+export async function verifyTokenPromotionPayment(token: string, promotionId: string | number, signature: string): Promise<void> {
   const response = await fetch(`${apiBaseUrl}/api/promotions/${encodeURIComponent(promotionId)}/verify-payment`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -373,14 +387,7 @@ export type ContractScan = {
 }
 
 const configuredApiBaseUrl = import.meta.env.VITE_API_URL?.trim() || ''
-const apiBaseIsLoopback = (() => {
-  try {
-    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(configuredApiBaseUrl).hostname)
-  } catch {
-    return false
-  }
-})()
-const apiBaseUrl = import.meta.env.DEV || apiBaseIsLoopback ? '' : configuredApiBaseUrl
+const apiBaseUrl = import.meta.env.DEV ? '' : configuredApiBaseUrl
 
 export type AssistantMessage = { role: 'user' | 'model'; text: string }
 
@@ -399,7 +406,7 @@ export async function askMemeScopeAssistant(
     })
   } catch (error) {
     if (error instanceof TypeError) {
-      throw new Error('Could not reach the Cobra MemeScope API. Check that the backend is running and the API URL is correct.')
+      throw new Error('Could not reach the SHIBA RUG CHECKER API. Check that the backend is running and the API URL is correct.')
     }
     throw error
   }
@@ -485,7 +492,7 @@ async function adminRequest<T>(token: string, path: string, init: RequestInit = 
         await new Promise((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)))
         continue
       }
-      if (error instanceof TypeError) throw new Error('Could not reach the Cobra MemeScope API. Check that the backend is running and the API URL is correct.')
+      if (error instanceof TypeError) throw new Error('Could not reach the SHIBA RUG CHECKER API. Check that the backend is running and the API URL is correct.')
       throw error
     }
   }
@@ -773,8 +780,8 @@ export async function fetchReferralStats(token: string): Promise<{ inviteCode: s
 
 export async function fetchCobraTasks(token: string): Promise<{ totalPoints: number; tasks: CobraTask[] }> {
   const response = await fetch(`${apiBaseUrl}/api/rewards/tasks`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
-  const payload = await readApiResponse<{ totalPoints?: number; tasks?: CobraTask[]; error?: string }>(response, 'Could not load Cobra tasks.')
-  if (!response.ok) throw new Error(payload.error || 'Could not load Cobra tasks.')
+  const payload = await readApiResponse<{ totalPoints?: number; tasks?: CobraTask[]; error?: string }>(response, 'Could not load SHIBA RUG CHECKER tasks.')
+  if (!response.ok) throw new Error(payload.error || 'Could not load SHIBA RUG CHECKER tasks.')
   return { totalPoints: Number(payload.totalPoints || 0), tasks: payload.tasks || [] }
 }
 
@@ -807,8 +814,8 @@ export async function claimDailyLoginReward(token: string): Promise<DailyLoginRe
 
 export async function fetchAdminRewards(token: string): Promise<{ totalSupply: number; remainingSupply: number; tasks: CobraTask[] }> {
   const response = await fetch(`${apiBaseUrl}/api/admin/rewards`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
-  const payload = await readApiResponse<{ totalSupply?: number; remainingSupply?: number; tasks?: CobraTask[]; error?: string }>(response, 'Could not load Cobra rewards.')
-  if (!response.ok) throw new Error(payload.error || 'Could not load Cobra rewards.')
+  const payload = await readApiResponse<{ totalSupply?: number; remainingSupply?: number; tasks?: CobraTask[]; error?: string }>(response, 'Could not load SHIBA RUG CHECKER rewards.')
+  if (!response.ok) throw new Error(payload.error || 'Could not load SHIBA RUG CHECKER rewards.')
   return { totalSupply: Number(payload.totalSupply || 17_000_000), remainingSupply: Number(payload.remainingSupply || 17_000_000), tasks: payload.tasks || [] }
 }
 
@@ -819,8 +826,8 @@ export async function createAdminRewardTask(token: string, task: { title: string
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(task),
   })
-  const payload = await readApiResponse<{ task?: CobraTask; error?: string }>(response, 'Could not create this Cobra task.')
-  if (!response.ok || !payload.task) throw new Error(payload.error || 'Could not create this Cobra task.')
+  const payload = await readApiResponse<{ task?: CobraTask; error?: string }>(response, 'Could not create this SHIBA RUG CHECKER task.')
+  if (!response.ok || !payload.task) throw new Error(payload.error || 'Could not create this SHIBA RUG CHECKER task.')
   return payload.task
 }
 
@@ -830,8 +837,8 @@ export async function updateAdminRewardTask(token: string, taskId: string, task:
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(task),
   })
-  const payload = await readApiResponse<{ task?: CobraTask; error?: string }>(response, 'Could not update this Cobra task.')
-  if (!response.ok || !payload.task) throw new Error(payload.error || 'Could not update this Cobra task.')
+  const payload = await readApiResponse<{ task?: CobraTask; error?: string }>(response, 'Could not update this SHIBA RUG CHECKER task.')
+  if (!response.ok || !payload.task) throw new Error(payload.error || 'Could not update this SHIBA RUG CHECKER task.')
   return payload.task
 }
 
@@ -841,8 +848,8 @@ export async function deleteAdminRewardTask(token: string, taskId: string): Prom
     headers: { Authorization: 'Bearer ' + token },
   })
   if (!response.ok) {
-    const payload = await readApiResponse<{ error?: string }>(response, 'Could not delete this Cobra task.')
-    throw new Error(payload.error || 'Could not delete this Cobra task.')
+    const payload = await readApiResponse<{ error?: string }>(response, 'Could not delete this SHIBA RUG CHECKER task.')
+    throw new Error(payload.error || 'Could not delete this SHIBA RUG CHECKER task.')
   }
 }
 

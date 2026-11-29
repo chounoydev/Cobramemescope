@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ImagePlus, Link2, MessageCircle, Send, ShieldCheck, Sparkles, X } from '@lucide/vue'
+import { Capacitor } from '@capacitor/core'
 import { communityChatAttachmentUrl, deleteCommunityChatMessage, editCommunityChatMessage, fetchCommunityChatMessages, sendCommunityChatMessage, uploadCommunityChatImage, type AdminChatMessage } from '../lib/api'
 
 const props = defineProps<{ authToken: string }>()
+const isNativeApp = Capacitor.isNativePlatform()
 const isOpen = ref(false)
 const draft = ref('')
 const loading = ref(true)
@@ -18,6 +20,86 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const editingId = ref('')
 const editingText = ref('')
 const clearedAt = ref(localStorage.getItem('cobra-community-cleared-at') || '')
+const dragPosition = ref<{ x: number; y: number } | null>(null)
+let dragPointerId: number | null = null
+let dragOffsetX = 0
+let dragOffsetY = 0
+let dragMoved = false
+
+function launcherStyle() {
+  if (!isNativeApp || !dragPosition.value) return {}
+  return {
+    left: `${dragPosition.value.x}px`,
+    top: `${dragPosition.value.y}px`,
+    right: 'auto',
+    bottom: 'auto',
+  }
+}
+
+function clampLauncherPosition(x: number, y: number) {
+  const size = window.innerWidth <= 480 ? 56 : 148
+  const safeTop = 8 + (window.visualViewport?.offsetTop || 0)
+  const maxX = Math.max(8, window.innerWidth - size - 8)
+  const maxY = Math.max(safeTop, window.innerHeight - size - 8)
+  return {
+    x: Math.min(Math.max(8, x), maxX),
+    y: Math.min(Math.max(safeTop, y), maxY),
+  }
+}
+
+function beginLauncherDrag(event: PointerEvent) {
+  if (!isNativeApp) return
+  if (dragPointerId !== null) return
+  const launcher = event.currentTarget as HTMLElement
+  const rect = launcher.getBoundingClientRect()
+  dragPointerId = event.pointerId
+  dragOffsetX = event.clientX - rect.left
+  dragOffsetY = event.clientY - rect.top
+  dragMoved = false
+  launcher.setPointerCapture(event.pointerId)
+}
+
+function moveLauncher(event: PointerEvent) {
+  if (!isNativeApp || event.pointerId !== dragPointerId) return
+  const next = clampLauncherPosition(event.clientX - dragOffsetX, event.clientY - dragOffsetY)
+  if (dragPosition.value) {
+    dragMoved ||= Math.abs(next.x - dragPosition.value.x) > 3 || Math.abs(next.y - dragPosition.value.y) > 3
+  } else {
+    dragMoved ||= true
+  }
+  dragPosition.value = next
+}
+
+function endLauncherDrag(event: PointerEvent) {
+  if (!isNativeApp || event.pointerId !== dragPointerId) return
+  const launcher = event.currentTarget as HTMLElement
+  if (launcher.hasPointerCapture(event.pointerId)) launcher.releasePointerCapture(event.pointerId)
+  dragPointerId = null
+  if (dragPosition.value) localStorage.setItem('community-chat-position', JSON.stringify(dragPosition.value))
+  window.setTimeout(() => {
+    dragMoved = false
+  }, 0)
+}
+
+function openCommunityChat() {
+  if (dragMoved) return
+  isOpen.value = true
+}
+
+function restoreLauncherPosition() {
+  if (!isNativeApp) {
+    dragPosition.value = null
+    return
+  }
+  try {
+    const stored = JSON.parse(localStorage.getItem('community-chat-position') || 'null')
+    if (stored && Number.isFinite(stored.x) && Number.isFinite(stored.y)) {
+      dragPosition.value = clampLauncherPosition(stored.x, stored.y)
+    }
+  } catch {
+    dragPosition.value = null
+  }
+}
 
 function currentIdentityKey() {
   try {
@@ -153,18 +235,33 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  restoreLauncherPosition()
   void loadMessages()
   refreshTimer = window.setInterval(() => void loadMessages(), 5000)
+  window.addEventListener('resize', restoreLauncherPosition)
 })
 
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer)
+  window.removeEventListener('resize', restoreLauncherPosition)
 })
 </script>
 
 <template>
-  <div class="community-chat">
-    <button v-if="!isOpen" class="community-launcher" type="button" :aria-expanded="isOpen" aria-label="Open public community chat" @click="isOpen = true">
+  <div class="community-chat" :class="{ 'chat-open': isOpen }" :style="isOpen ? undefined : launcherStyle()">
+    <button
+      v-if="!isOpen"
+      class="community-launcher"
+      type="button"
+      :aria-expanded="isOpen"
+      aria-label="Open public community chat"
+      :class="{ 'launcher-draggable': isNativeApp }"
+      @click="openCommunityChat"
+      @pointerdown="beginLauncherDrag"
+      @pointermove="moveLauncher"
+      @pointerup="endLauncherDrag"
+      @pointercancel="endLauncherDrag"
+    >
       <MessageCircle :size="19" />
       <span>Community Chat</span>
       <i></i>
@@ -174,7 +271,7 @@ onBeforeUnmount(() => {
       <header class="community-header">
         <div class="community-brand-icon"><Sparkles :size="18" /></div>
         <div class="community-heading">
-          <strong>Cobra Community</strong>
+          <strong>SHIBA RUG CHECKER Community</strong>
           <span><i></i> PUBLIC CHAT ROOM</span>
         </div>
         <button class="community-clear" type="button" @click="clearConversation">Clear</button>
@@ -183,8 +280,8 @@ onBeforeUnmount(() => {
 
       <div ref="conversationElement" class="community-conversation" aria-live="polite">
         <div class="room-introduction">
-          <strong>Welcome to Cobra Community</strong>
-          <p>Public conversation for members and Cobra staff.</p>
+          <strong>Welcome to SHIBA RUG CHECKER Community</strong>
+          <p>Public conversation for members and Shiba staff.</p>
         </div>
         <p v-if="loading && !messages.length" class="room-status">Loading messages...</p>
         <article v-for="entry in messages" :key="entry.id" class="community-message" :class="{ 'message-own': messageIsOwn(entry) }">
@@ -239,6 +336,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .community-chat { position: fixed; z-index: 1200; right: max(22px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; justify-items: end; font-family: 'DM Sans', sans-serif; }
 .community-launcher { position: relative; display: inline-flex; min-height: 48px; align-items: center; gap: 9px; padding: 0 17px; border: 1px solid #8bffbe; border-radius: 999px; background: #7af7b3; color: #06211a; box-shadow: 0 8px 28px rgb(0 0 0 / 34%); font: 800 13px 'DM Sans', sans-serif; cursor: pointer; }
+.community-launcher.launcher-draggable { touch-action:none; cursor:grab; }
+.community-launcher.launcher-draggable:active { cursor:grabbing; }
 .community-launcher i { position: absolute; right: 3px; top: 3px; width: 8px; height: 8px; border: 2px solid #06211a; border-radius: 50%; background: #25dd80; }
 .community-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; width: min(390px, calc(100vw - 32px)); height: min(570px, calc(100dvh - 100px)); overflow: hidden; border: 1px solid rgba(122,247,179,.28); border-radius: 18px; background: #071b20; color: #edf4f6; box-shadow: 0 22px 72px rgb(0 0 0 / 54%); }
 .community-header { display: flex; align-items: center; gap: 11px; padding: 16px; border-bottom: 1px solid rgba(169,186,189,.16); background: linear-gradient(110deg,#102a2d,#0a1d22); }
@@ -293,7 +392,15 @@ onBeforeUnmount(() => {
 .community-gate button { min-height: 38px; padding: 0 12px; }
 .community-disclaimer, .room-error { margin: 7px 14px 8px; color: #718b8b; font-size: 9px; text-align: center; }
 .room-error { color: #ff9d9d; }
-@media (max-width: 480px) { .community-chat { right: 12px; bottom: 12px; } .community-panel { width: calc(100vw - 24px); height: min(590px, calc(100dvh - 24px)); } }
+@media (max-width: 480px) {
+  .community-chat:not(.chat-open) { right: auto; bottom: auto; left: 12px; top: calc(100dvh - 68px); }
+  .community-launcher { width: 56px; height: 56px; min-height: 56px; justify-content: center; padding: 0; border-radius: 50%; }
+  .community-launcher span { display: none; }
+  .community-launcher i { right: 2px; top: 2px; }
+  .community-chat.chat-open { inset: 0; width: auto; height: auto; align-items: end; justify-items: stretch; padding: 8px; pointer-events: none; }
+  .community-chat.chat-open .community-panel { pointer-events: auto; margin: 0 auto; }
+  .community-panel { width: calc(100vw - 16px); height: min(590px, calc(100dvh - 16px)); }
+}
 @media (max-width: 480px) {
   .community-chat {
     right: max(8px, env(safe-area-inset-right));

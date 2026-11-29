@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
       <div>
         <div class="admin-chat-eyebrow"><span></span> PRIVATE TEAM CHANNEL <b>/</b> {{ role.toUpperCase() }}</div>
         <h1 id="admin-chat-title">Admin chat<em>.</em></h1>
-        <p>A shared room for the Cobra MemeScope admin team. Messages and attachments are visible to authorized staff.</p>
+        <p>A shared room for the SHIBA RUG CHECKER admin team. Messages and attachments are visible to authorized staff.</p>
       </div>
       <div class="admin-chat-live"><span></span> SHARED ROOM</div>
     </header>

@@ -102,8 +102,8 @@ watch(() => props.token, load)
   <section class="task-center-page">
     <header class="task-center-header">
       <div>
-        <div class="scan-eyebrow"><span></span> COBRA COMMUNITY <b>/</b> TASK CENTER</div>
-        <h1>Complete tasks. Earn <em>$COBRA points.</em></h1>
+        <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER COMMUNITY <b>/</b> TASK CENTER</div>
+        <h1>Complete tasks. Earn <em>$SHIBA points.</em></h1>
         <p>Build your streak, invite friends, and take part in community missions.</p>
       </div>
       <div class="task-total">
