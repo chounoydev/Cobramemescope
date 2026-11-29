@@ -389,6 +389,11 @@ export type ContractScan = {
 const configuredApiBaseUrl = import.meta.env.VITE_API_URL?.trim() || ''
 const apiBaseUrl = import.meta.env.DEV ? '' : configuredApiBaseUrl
 
+function resolveApiResourceUrl(url: string) {
+  if (!url || /^(?:https?:)?\/\//i.test(url) || /^(?:data|blob):/i.test(url)) return url
+  return new URL(url, `${apiBaseUrl || window.location.origin}/`).toString()
+}
+
 export type AssistantMessage = { role: 'user' | 'model'; text: string }
 
 export async function askMemeScopeAssistant(
@@ -558,7 +563,7 @@ export async function fetchLandingEvents(): Promise<LandingEvent[]> {
   const response = await fetch(`${apiBaseUrl}/api/content/events`)
   const payload = await readApiResponse<{ events?: LandingEvent[]; error?: string }>(response, 'Could not load landing events.')
   if (!response.ok || !Array.isArray(payload.events)) throw new Error(payload.error || 'Could not load landing events.')
-  return payload.events
+  return payload.events.map((event) => ({ ...event, imageUrl: resolveApiResourceUrl(event.imageUrl) }))
 }
 
 export async function fetchSiteTheme(): Promise<SeasonalTheme> {
@@ -593,7 +598,7 @@ export async function saveAdminSiteTheme(token: string, theme: SeasonalTheme): P
 export async function fetchAdminEvents(token: string): Promise<LandingEvent[]> {
   const payload = await adminRequest<{ events?: LandingEvent[] }>(token, '/api/admin/events')
   if (!Array.isArray(payload.events)) throw new Error('The event list was not returned.')
-  return payload.events
+  return payload.events.map((event) => ({ ...event, imageUrl: resolveApiResourceUrl(event.imageUrl) }))
 }
 
 export function saveAdminEvent(token: string, event: Omit<LandingEvent, 'id' | 'displayOrder'>, id: string | null): Promise<LandingEvent> {

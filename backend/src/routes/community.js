@@ -95,6 +95,7 @@ router.get('/chat/messages/:id/attachment', chatLimiter, async (request, respons
       'Cache-Control': 'public, max-age=300',
       'Content-Type': attachment.attachment_content_type,
       'Content-Length': attachment.attachment_data.length,
+      'Cross-Origin-Resource-Policy': 'cross-origin',
     })
     response.send(attachment.attachment_data)
   } catch (error) {

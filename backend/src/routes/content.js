@@ -23,6 +23,7 @@ router.get('/event-images/:id', async (request, response, next) => {
     response.set({
       'Cache-Control': 'public, max-age=31536000, immutable',
       'Content-Type': image.content_type,
+      'Cross-Origin-Resource-Policy': 'cross-origin',
       'X-Content-Type-Options': 'nosniff',
     })
     response.send(image.image_data)
