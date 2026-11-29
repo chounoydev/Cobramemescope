@@ -3,6 +3,8 @@ const configuredFrontendOrigins = (process.env.FRONTEND_ORIGIN || 'http://localh
   .map((origin) => origin.trim())
   .filter(Boolean)
 
+const nativeAppOrigins = new Set(['https://localhost', 'capacitor://localhost'])
+
 const vercelFrontendOrigins = [
   process.env.VERCEL_URL,
   process.env.VERCEL_BRANCH_URL,
@@ -19,7 +21,7 @@ const vercelFrontendOrigins = [
   .filter(Boolean)
 
 export function isAllowedFrontendOrigin(origin) {
-  if (configuredFrontendOrigins.includes(origin) || vercelFrontendOrigins.includes(origin)) return true
+  if (nativeAppOrigins.has(origin) || configuredFrontendOrigins.includes(origin) || vercelFrontendOrigins.includes(origin)) return true
   if (process.env.RENDER_EXTERNAL_URL && origin === process.env.RENDER_EXTERNAL_URL) return true
   if (process.env.NODE_ENV === 'production') return false
 

@@ -80,9 +80,9 @@ The frontend does not contain backend credentials. Set `DATABASE_URL`, `JWT_SECR
 
 ## Prepare the Android APK
 
-The Android app uses Capacitor to package the frontend as an online-connected Android WebView. Deploy the Render service first; APK builds require its public HTTPS URL for API requests.
+The Android app uses Capacitor to package the frontend as an online-connected Android WebView. APK builds require a publicly reachable HTTPS API URL; local or private-network URLs only work on the same LAN and must not be used for distributed APKs.
 
-1. Copy `frontend/android.env.example` to `frontend/.env.android` and replace the example URL with the deployed Render URL. This file contains a public URL, not secrets; never put private API keys in frontend environment files.
+1. Copy `frontend/android.env.example` to `frontend/.env.android` and set `VITE_API_URL` to the public API origin and `VITE_PUBLIC_APP_URL` to the public site origin. For the Vercel multi-service deployment described above, both can use the site's origin because `/api/*` is routed to the backend. For a separate backend host, set `VITE_API_URL` to that backend's public HTTPS origin. These are public URLs, not secrets; never put private API keys in frontend environment files.
 2. Install Android Studio with the Android SDK and JDK 21.
 3. In `frontend`, run `npx cap add android` once, then `npm run android:build`. The debug APK is produced at `frontend/android/app/build/outputs/apk/debug/app-debug.apk`.
 4. Test the APK on a real device. The wrapper requires internet access. Phantom wallet sign-in through a browser extension is not available in the Android WebView; native Phantom mobile-wallet deep-link support would need separate implementation before that flow can be relied on in the APK.

@@ -1,5 +1,14 @@
 import { readFile } from 'node:fs/promises'
 
+function validatePublicHttpsOrigin(url, variableName) {
+  const hostname = url.hostname.toLowerCase()
+  const isIpAddress = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.startsWith('[')
+  const isLocalHost = hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')
+  if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash || isIpAddress || isLocalHost) {
+    throw new Error(`${variableName} must be a public HTTPS origin with a DNS hostname, and must not include a path, query, or fragment.`)
+  }
+}
+
 let contents
 try {
   contents = await readFile(new URL('../.env.android', import.meta.url), 'utf8')
@@ -21,13 +30,7 @@ try {
   throw new Error('VITE_API_URL in .env.android must be a valid public HTTPS URL.')
 }
 
-if (!['https:', 'http:'].includes(apiUrl.protocol) || apiUrl.pathname !== '/' || apiUrl.search || apiUrl.hash) {
-  throw new Error('VITE_API_URL in .env.android must be an HTTP or HTTPS origin, without a path, query, or fragment.')
-}
-
-if (apiUrl.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(apiUrl.hostname) && !/^192\.168\./.test(apiUrl.hostname)) {
-  throw new Error('Local HTTP VITE_API_URL values must use localhost or a 192.168.x.x LAN address.')
-}
+validatePublicHttpsOrigin(apiUrl, 'VITE_API_URL in .env.android')
 
 const publicUrlMatch = contents.match(/^\s*VITE_PUBLIC_APP_URL\s*=\s*(.*?)\s*$/m)
 const publicUrlValue = publicUrlMatch?.[1].replace(/^(['"])(.*)\1$/, '$2').trim()
@@ -42,6 +45,4 @@ try {
   throw new Error('VITE_PUBLIC_APP_URL in .env.android must be a valid public HTTPS URL.')
 }
 
-if (!['https:', 'http:'].includes(publicUrl.protocol) || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash) {
-  throw new Error('VITE_PUBLIC_APP_URL in .env.android must be an HTTP or HTTPS origin, without a path, query, or fragment.')
-}
+validatePublicHttpsOrigin(publicUrl, 'VITE_PUBLIC_APP_URL in .env.android')
