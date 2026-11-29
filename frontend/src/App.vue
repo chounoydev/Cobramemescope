@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, House } from '@lucide/vue'
 import { Capacitor } from '@capacitor/core'
 import AdsBanner from './components/AdsBanner.vue'
@@ -23,6 +23,32 @@ import { formatCurrency } from './lib/currency'
 type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'promote'
 type AdminSection = 'content' | 'donors' | 'chat'
 type WalletSession = { address: string; token: string } | null
+const appPagePaths: Record<AppPage, string> = {
+  landing: '/',
+  scanner: '/scanner',
+  markets: '/markets',
+  watchlist: '/watchlist',
+  tasks: '/task',
+  promote: '/promote',
+}
+const appPagesByPath: Record<string, AppPage> = {
+  '/': 'landing',
+  '/scanner': 'scanner',
+  '/markets': 'markets',
+  '/watchlist': 'watchlist',
+  '/task': 'tasks',
+  '/tasks': 'tasks',
+  '/promote': 'promote',
+}
+
+function normalizePathname(pathname: string) {
+  return pathname.replace(/\/+$/, '') || '/'
+}
+
+function pageForPath(pathname: string): AppPage {
+  return appPagesByPath[normalizePathname(pathname)] || 'landing'
+}
+
 type WatchlistPriceAlert = {
   id: string
   key: string
@@ -276,8 +302,18 @@ const coins = ref<Coin[]>(sampleCoins)
 const loading = ref(true)
 const liveData = ref(false)
 const query = ref('')
-const activePage = ref<AppPage>('landing')
-const isAdminPortal = ref(window.location.pathname.replace(/\/+$/, '') === '/admin')
+const initialPath = normalizePathname(window.location.pathname)
+const isAdminPortal = ref(initialPath === '/admin')
+const activePage = ref<AppPage>(isAdminPortal.value ? 'landing' : pageForPath(initialPath))
+const canonicalInitialPath = isAdminPortal.value ? '/admin' : appPagePaths[activePage.value]
+if (window.location.pathname !== canonicalInitialPath) {
+  window.history.replaceState(window.history.state, '', `${canonicalInitialPath}${window.location.search}${window.location.hash}`)
+}
+watch(activePage, (page) => {
+  if (isAdminPortal.value) return
+  const path = appPagePaths[page]
+  if (window.location.pathname !== path) window.history.pushState({}, '', path)
+})
 const isNativeApp = Capacitor.isNativePlatform()
 const adminSection = ref<AdminSection>('content')
 const currentSlide = ref(0)
@@ -842,9 +878,17 @@ function navigateToPublicSite() {
 }
 
 function handleHistoryNavigation() {
-  isAdminPortal.value = window.location.pathname.replace(/\/+$/, '') === '/admin'
-  if (!isAdminPortal.value) activePage.value = 'landing'
-  else if (adminRole.value) adminSection.value = 'content'
+  const path = normalizePathname(window.location.pathname)
+  isAdminPortal.value = path === '/admin'
+  if (isAdminPortal.value) {
+    if (adminRole.value) adminSection.value = 'content'
+    return
+  }
+  activePage.value = pageForPath(path)
+  const canonicalPath = appPagePaths[activePage.value]
+  if (path !== canonicalPath) {
+    window.history.replaceState(window.history.state, '', `${canonicalPath}${window.location.search}${window.location.hash}`)
+  }
 }
 
 async function loadAdminAccess(session: Exclude<WalletSession, null>) {
