@@ -317,6 +317,18 @@ async function play() {
       <button v-if="token" type="button" class="arcade-refresh" :disabled="loading || playing" aria-label="Refresh arcade" @click="loadGames">↻</button>
     </header>
 
+    <aside class="src-conversion-card" aria-label="SRC Coin conversion status">
+      <div class="src-conversion-copy">
+        <span class="src-conversion-kicker">SRC COIN <b>·</b> COMING SOON</span>
+        <strong>Points-to-SRC conversion isn’t live yet</strong>
+        <p>SRC Coin has not launched. Swaps and withdrawals are unavailable until launch; the conversion rate and redemption details will be announced then.</p>
+      </div>
+      <div class="src-conversion-minimum">
+        <span>PLANNED MINIMUM</span>
+        <strong>100,000 <small>points</small></strong>
+      </div>
+    </aside>
+
     <div v-if="token" class="arcade-wallet">
       <article class="wallet-points"><span>YOUR POINTS</span><strong>{{ formatPoints(totalPoints) }}</strong><small>Ready when you are</small><i aria-hidden="true">✦</i></article>
       <article class="wallet-pool"><span>PRIZE POOL</span><strong>{{ formatPoints(poolRemaining) }}</strong><small>Shared arcade pool</small><i aria-hidden="true">🎁</i></article>
@@ -537,6 +549,8 @@ async function play() {
 @media (max-width: 560px) {
   .points-arcade { padding-top: 22px; }
   .arcade-header h1 { font-size: 29px; }
+  .src-conversion-card { align-items: flex-start; flex-direction: column; gap: 11px; }
+  .src-conversion-minimum { width: 100%; text-align: left; }
   .arcade-wallet { grid-template-columns: 1fr; gap: 7px; }
   .arcade-wallet article { grid-template-columns: 1fr auto; align-items: center; }
   .arcade-wallet article > strong { grid-column: 2; grid-row: 1 / span 2; }
@@ -595,6 +609,16 @@ async function play() {
 .arcade-refresh { position: relative; z-index: 1; display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #594d78; border-radius: 11px; background: rgb(255 255 255 / 6%); color: #eee8ff; font-size: 19px; cursor: pointer; }
 .arcade-refresh:hover:not(:disabled) { background: rgb(255 255 255 / 12%); transform: rotate(35deg); }
 .arcade-refresh:disabled { opacity: .5; cursor: wait; }
+.src-conversion-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 12px; padding: 14px 17px; border: 1px solid #5b4b36; border-radius: 14px; background: linear-gradient(110deg, rgb(255 205 104 / 9%), rgb(28 24 43 / 94%) 58%); }
+.src-conversion-copy { display: grid; gap: 5px; }
+.src-conversion-kicker { color: #ffd27b; font: 800 8px 'DM Mono', monospace; letter-spacing: .1em; }
+.src-conversion-kicker b { color: #8d7d60; }
+.src-conversion-copy > strong { color: #fff7e8; font: 800 13px Manrope, sans-serif; }
+.src-conversion-copy > p { max-width: 660px; color: #b7aec0; font-size: 9px; line-height: 1.5; }
+.src-conversion-minimum { display: grid; flex: 0 0 auto; gap: 4px; padding: 9px 12px; border: 1px solid rgb(255 210 123 / 22%); border-radius: 10px; background: rgb(255 210 123 / 6%); text-align: right; }
+.src-conversion-minimum > span { color: #b6a98f; font: 800 7px 'DM Mono', monospace; letter-spacing: .08em; }
+.src-conversion-minimum > strong { color: #ffe0a2; font: 900 14px Manrope, sans-serif; white-space: nowrap; }
+.src-conversion-minimum > strong small { color: #c4b79e; font: 700 8px 'DM Mono', monospace; }
 .arcade-wallet { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; margin: 14px 0 27px; }
 .arcade-wallet article { position: relative; display: grid; min-width: 0; gap: 5px; overflow: hidden; padding: 14px 15px; border: 1px solid var(--arcade-line); border-radius: 15px; background: linear-gradient(140deg, #1a1731, #121223 85%); }
 .arcade-wallet article > span { color: #a7a1bb; font: 800 8px 'DM Mono', monospace; letter-spacing: .1em; }
