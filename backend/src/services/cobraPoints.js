@@ -97,14 +97,19 @@ export async function ensureRewardsTables() {
         AND referred_by_identity_key <> identity_key
     `)
     for (const referral of referrals.rows) {
-      const legacy = await query(
-        `SELECT amount FROM cobra_point_ledger
-         WHERE reason_key = 'invite:' || $1 || ':' || $2`,
-        [referral.inviter_identity, referral.invited_identity],
+      const inviteReasonKey = `invite:${referral.inviter_identity}:${referral.invited_identity}`
+      const legacyAdjustmentKey = `invite-500-adjustment:${referral.inviter_identity}:${referral.invited_identity}`
+      const upgradeAdjustmentKey = `invite-1000-adjustment:${referral.inviter_identity}:${referral.invited_identity}`
+      const existingRewards = await query(
+        `SELECT COALESCE(SUM(amount), 0)::BIGINT AS awarded
+         FROM cobra_point_ledger
+         WHERE reason_key IN ($1, $2, $3)`,
+        [inviteReasonKey, legacyAdjustmentKey, upgradeAdjustmentKey],
       )
-      const legacyAmount = Number(legacy.rows[0]?.amount || 0)
-      if (legacyAmount >= 500) continue
-      const amount = legacyAmount > 0 ? 400 : 500
+      const awardedAmount = Number(existingRewards.rows[0]?.awarded || 0)
+      if (awardedAmount >= 1000) continue
+      const amount = 1000 - awardedAmount
+      const reasonKey = awardedAmount === 0 ? inviteReasonKey : upgradeAdjustmentKey
       await query(
         `WITH adjustment AS (
            INSERT INTO cobra_point_ledger (identity_key, amount, reason, reason_key)
@@ -114,6 +119,7 @@ export async function ensureRewardsTables() {
              WHERE reason_key = $2
            )
            AND (SELECT remaining_supply FROM cobra_point_pool WHERE id = 1) >= $3
+           ON CONFLICT (reason_key) DO NOTHING
            RETURNING amount
          )
          UPDATE cobra_point_pool
@@ -122,9 +128,9 @@ export async function ensureRewardsTables() {
          WHERE id = 1 AND EXISTS (SELECT 1 FROM adjustment)`,
          [
            referral.inviter_identity,
-           `invite-500-adjustment:${referral.inviter_identity}:${referral.invited_identity}`,
+           reasonKey,
            amount,
-           legacyAmount > 0 ? 'Referral reward adjustment to 500 points' : 'Successful invite reconciliation',
+           awardedAmount > 0 ? 'Referral reward adjustment to 1,000 points' : 'Successful invite reconciliation',
          ],
       )
     }
@@ -146,6 +152,7 @@ export async function awardCobraPoints(identityKey, amount, reason, reasonKey, c
      inserted AS (
        INSERT INTO cobra_point_ledger (identity_key, amount, reason, reason_key)
        SELECT $1, $2, $3, $4 FROM eligible
+       ON CONFLICT (reason_key) DO NOTHING
        RETURNING amount
      ),
      updated_pool AS (

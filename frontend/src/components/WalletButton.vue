@@ -1411,7 +1411,7 @@ onBeforeUnmount(() => {
         </div>
         <section v-if="!deletionScheduledAt" class="invite-preference" aria-labelledby="invite-link-title">
           <div class="invite-preference-heading">
-            <div><span class="invite-eyebrow">YOUR PROFILE LINK</span><strong id="invite-link-title">Invite friends</strong><small>Share your unique link and track successful sign-ups.</small></div>
+            <div><span class="invite-eyebrow">YOUR PROFILE LINK</span><strong id="invite-link-title">Invite friends</strong><small>Earn 1,000 points for every successful sign-up.</small></div>
             <span class="invite-count"><strong>{{ invitedCount }}</strong><small>INVITED</small></span>
           </div>
           <div class="invite-link-row">

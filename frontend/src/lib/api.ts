@@ -779,7 +779,7 @@ export async function fetchReferralStats(token: string): Promise<{ inviteCode: s
   return {
     inviteCode: payload.inviteCode,
     invitedCount: payload.invitedCount,
-    referralPoints: typeof payload.referralPoints === 'number' ? payload.referralPoints : payload.invitedCount * 500,
+    referralPoints: typeof payload.referralPoints === 'number' ? payload.referralPoints : payload.invitedCount * 1000,
   }
 }
 

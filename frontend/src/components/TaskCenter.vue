@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   claimDailyLoginReward,
   completeCobraTask,
   fetchCobraTasks,
   fetchDailyLoginReward,
+  fetchReferralStats,
   type CobraTask,
   type DailyLoginReward,
 } from '../lib/api'
@@ -16,6 +17,17 @@ const loading = ref(false)
 const error = ref('')
 const tasks = ref<CobraTask[]>([])
 const totalPoints = ref(0)
+const referralCode = ref('')
+const invitedCount = ref(0)
+const referralLoading = ref(false)
+const referralError = ref('')
+const referralNotice = ref('')
+const inviteLink = computed(() => {
+  if (!referralCode.value) return ''
+  const url = new URL('/', import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin)
+  url.searchParams.set('ref', referralCode.value)
+  return url.toString()
+})
 const daily = ref<DailyLoginReward>({
   totalPoints: 0,
   streak: 0,
@@ -28,7 +40,15 @@ const proofDraft = ref('')
 const proofNotice = ref('')
 
 async function load() {
-  if (!props.token) return
+  if (!props.token) {
+    referralCode.value = ''
+    invitedCount.value = 0
+    referralLoading.value = false
+    referralError.value = ''
+    referralNotice.value = ''
+    return
+  }
+  void loadReferralStats()
   loading.value = true
   error.value = ''
   try {
@@ -43,6 +63,41 @@ async function load() {
     error.value = cause instanceof Error ? cause.message : 'Could not load the Task Center.'
   } finally {
     loading.value = false
+  }
+}
+
+async function loadReferralStats() {
+  const token = props.token
+  if (!token) return
+  referralCode.value = ''
+  invitedCount.value = 0
+  referralLoading.value = true
+  referralError.value = ''
+  referralNotice.value = ''
+  try {
+    const stats = await fetchReferralStats(token)
+    if (props.token !== token) return
+    referralCode.value = stats.inviteCode
+    invitedCount.value = stats.invitedCount
+  } catch (cause) {
+    if (props.token !== token) return
+    referralError.value = cause instanceof Error ? cause.message : 'Could not load your invite link.'
+  } finally {
+    if (props.token === token) referralLoading.value = false
+  }
+}
+
+async function copyInviteLink() {
+  if (!inviteLink.value) return
+  referralError.value = ''
+  referralNotice.value = ''
+  try {
+    await navigator.clipboard.writeText(inviteLink.value)
+    referralNotice.value = 'Invite link copied. Share it with your friends.'
+  } catch (cause) {
+    referralError.value = cause instanceof Error
+      ? `Could not copy the invite link: ${cause.message}`
+      : 'Could not copy the invite link. Select and copy it manually.'
   }
 }
 
@@ -151,6 +206,24 @@ watch(() => props.token, load)
         </button>
       </div>
 
+      <section class="task-referral-card" aria-labelledby="task-referral-heading">
+        <div class="task-referral-copy">
+          <span class="task-label">INVITE REWARDS</span>
+          <h2 id="task-referral-heading">Earn 1,000 points per successful invite</h2>
+          <p>Share your personal link. Points are awarded when a new user signs up with it.</p>
+        </div>
+        <div class="task-referral-link">
+          <label class="sr-only" for="task-invite-link">Your personal invite link</label>
+          <input id="task-invite-link" :value="inviteLink" readonly placeholder="Loading your invite link…" />
+          <button type="button" :disabled="referralLoading || !inviteLink" @click="copyInviteLink">
+            {{ referralLoading ? 'LOADING…' : 'COPY LINK' }}
+          </button>
+        </div>
+        <p class="task-referral-count"><strong>{{ invitedCount.toLocaleString() }}</strong> successful {{ invitedCount === 1 ? 'invite' : 'invites' }}</p>
+        <p v-if="referralError" class="task-referral-error" role="alert">{{ referralError }}</p>
+        <p v-if="referralNotice" class="task-referral-notice" role="status">{{ referralNotice }}</p>
+      </section>
+
       <section class="task-mission-panel" aria-labelledby="task-missions-heading">
         <div class="task-section-head">
           <div><span class="task-label">COMMUNITY MISSIONS</span><h2 id="task-missions-heading">Available tasks</h2></div>
@@ -220,7 +293,7 @@ watch(() => props.token, load)
     .scan-eyebrow { color: #8a999d; font: 700 .66rem 'DM Mono', monospace; letter-spacing: .09em; }
     .scan-eyebrow span { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #8ff0b1; box-shadow: 0 0 12px rgba(143, 240, 177, .8); }
     .scan-eyebrow b { margin: 0 5px; color: #5f7074; }
-    .task-login-panel, .daily-login-card, .task-mission-panel { border: 1px solid rgba(174, 195, 199, .14); border-radius: 16px; background: rgba(7, 18, 19, .92); }
+    .task-login-panel, .daily-login-card, .task-referral-card, .task-mission-panel { border: 1px solid rgba(174, 195, 199, .14); border-radius: 16px; background: rgba(7, 18, 19, .92); }
     .task-login-panel { padding: 38px; text-align: center; }
     .task-login-panel > span { color: #78d99d; font: 700 .68rem 'DM Mono', monospace; letter-spacing: .12em; }
     .task-login-panel h2 { margin: 12px 0 8px; font-size: 2rem; }
@@ -237,6 +310,18 @@ watch(() => props.token, load)
     .streak-score small { display: block; color: #819096; font-size: .58rem; }
     .daily-login-card button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; }
     .daily-login-card button img { width: 24px; height: 24px; object-fit: contain; }
+    .task-referral-card { display: grid; gap: 14px; padding: 24px; }
+    .task-referral-copy h2 { margin: 7px 0 6px; font-size: 1.35rem; }
+    .task-referral-copy p { margin: 0; color: #91a0a4; }
+    .task-referral-link { display: flex; gap: 10px; }
+    .task-referral-link input { min-width: 0; flex: 1; min-height: 42px; padding: 0 12px; border: 1px solid rgba(174,195,199,.18); border-radius: 8px; background: #091719; color: #dce8e8; }
+    .task-referral-link button { min-width: 120px; min-height: 42px; padding: 0 14px; border: 0; border-radius: 8px; background: #8ff0b1; color: #092019; font: 800 .72rem 'DM Mono', monospace; letter-spacing: .06em; cursor: pointer; }
+    .task-referral-count { margin: 0; color: #b7c5c6; font-size: .85rem; }
+    .task-referral-count strong { color: #d9b2ff; }
+    .task-referral-error, .task-referral-notice { margin: 0; font-size: .82rem; }
+    .task-referral-error { color: #ffc3c3; }
+    .task-referral-notice { color: #a9f1c4; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .task-center-error { margin: 0; padding: 12px 14px; border: 1px solid rgba(255, 112, 112, .28); border-radius: 8px; background: rgba(255, 72, 72, .08); color: #ffc3c3; }
     .task-mission-panel { overflow: hidden; }
     .task-section-head { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px; border-bottom: 1px solid rgba(174, 195, 199, .1); }
@@ -260,6 +345,8 @@ watch(() => props.token, load)
     @media (max-width: 760px) {
       .task-center-header, .daily-login-card { align-items: stretch; flex-direction: column; display: grid; grid-template-columns: 1fr; }
       .task-balances { min-width: 0; grid-template-columns: 1fr; }
+      .task-referral-link { flex-direction: column; }
+      .task-referral-link button { width: 100%; }
       .streak-score span { flex: 1; }
       .task-mission-row { grid-template-columns: 42px 1fr; }
       .task-mission-row .task-reward { grid-column: 2; justify-content: flex-start; text-align: left; }

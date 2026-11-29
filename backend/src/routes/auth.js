@@ -135,7 +135,7 @@ async function ensureUserProfile(identityKey, email = null, inviterIdentity = nu
   )
   if (!existing.rowCount && inviterIdentity) {
     await ensureRewardsTables()
-    await awardCobraPoints(inviterIdentity, 500, 'Successful invite', `invite:${inviterIdentity}:${identityKey}`)
+    await awardCobraPoints(inviterIdentity, 1000, 'Successful invite', `invite:${inviterIdentity}:${identityKey}`)
   }
   return result.rows[0]
 }
@@ -210,7 +210,7 @@ router.post('/register', requireJwtSecret, authLimiter, async (request, response
     )
     const user = result.rows[0]
     await ensureRewardsTables()
-    if (inviterIdentity) await awardCobraPoints(inviterIdentity, 500, 'Successful invite', `invite:${inviterIdentity}:${user.id}`)
+    if (inviterIdentity) await awardCobraPoints(inviterIdentity, 1000, 'Successful invite', `invite:${inviterIdentity}:${user.id}`)
     await recordLoginEvent({ userId: user.id, authType: 'email' })
     response.status(201).json({
       token: createToken(user),
@@ -363,7 +363,7 @@ router.get('/profile/invites', requireAuth, async (request, response, next) => {
     )
     response.set('Cache-Control', 'private, no-store')
     const invitedCount = result.rows[0].invited_count
-    const referralPoints = invitedCount * 500
+    const referralPoints = invitedCount * 1000
     const totalPoints = await getCobraPoints(request.user.id)
     response.json({
       inviteCode: profile.invite_code,

@@ -1059,8 +1059,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.10.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.10.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.11.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.11.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -1423,7 +1423,7 @@ onUnmounted(() => {
               <span>SHIBA RUG CHECKER COMMUNITY REWARDS</span>
               <strong>Invite friends. Earn points. Unlock more.</strong>
             </div>
-            <p>Earn <b>500 points for every successful friend invitation</b>. Rewards can be converted to $SHIBA after launch and used to join selected SHIBA RUG CHECKER community events, drops, and experiences.</p>
+            <p>Earn <b>1,000 points for every successful friend invitation</b>. Rewards can be converted to $SHIBA after launch and used to join selected SHIBA RUG CHECKER community events, drops, and experiences.</p>
           </div>
           <small>Roadmap timing is subject to provider availability, data quality, testing, and product priorities.</small>
         </section>
