@@ -6,6 +6,7 @@ import { communityChatAttachmentUrl, deleteCommunityChatMessage, editCommunityCh
 
 const props = defineProps<{ authToken: string }>()
 const isNativeApp = Capacitor.isNativePlatform()
+const launcherPositionStorageKey = 'community-chat-position-v2'
 const isOpen = ref(false)
 const draft = ref('')
 const loading = ref(true)
@@ -38,12 +39,12 @@ function launcherStyle() {
 
 function clampLauncherPosition(x: number, y: number) {
   const size = window.innerWidth <= 480 ? 56 : 148
-  const safeTop = 8 + (window.visualViewport?.offsetTop || 0)
-  const maxX = Math.max(8, window.innerWidth - size - 8)
-  const maxY = Math.max(safeTop, window.innerHeight - size - 8)
+  const safeInset = 8 + (window.visualViewport?.offsetTop || 0)
+  const maxX = Math.max(safeInset, window.innerWidth - size - safeInset)
+  const maxY = Math.max(safeInset, window.innerHeight - size - safeInset)
   return {
-    x: Math.min(Math.max(8, x), maxX),
-    y: Math.min(Math.max(safeTop, y), maxY),
+    x: Math.min(Math.max(safeInset, x), maxX),
+    y: Math.min(Math.max(safeInset, y), maxY),
   }
 }
 
@@ -75,7 +76,7 @@ function endLauncherDrag(event: PointerEvent) {
   const launcher = event.currentTarget as HTMLElement
   if (launcher.hasPointerCapture(event.pointerId)) launcher.releasePointerCapture(event.pointerId)
   dragPointerId = null
-  if (dragPosition.value) localStorage.setItem('community-chat-position', JSON.stringify(dragPosition.value))
+  if (dragPosition.value) localStorage.setItem(launcherPositionStorageKey, JSON.stringify(dragPosition.value))
   window.setTimeout(() => {
     dragMoved = false
   }, 0)
@@ -92,7 +93,7 @@ function restoreLauncherPosition() {
     return
   }
   try {
-    const stored = JSON.parse(localStorage.getItem('community-chat-position') || 'null')
+    const stored = JSON.parse(localStorage.getItem(launcherPositionStorageKey) || 'null')
     if (stored && Number.isFinite(stored.x) && Number.isFinite(stored.y)) {
       dragPosition.value = clampLauncherPosition(stored.x, stored.y)
     }
@@ -248,7 +249,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="community-chat" :class="{ 'chat-open': isOpen }" :style="isOpen ? undefined : launcherStyle()">
+  <div class="community-chat" :class="{ 'chat-open': isOpen, 'native-launcher': isNativeApp }" :style="isOpen ? undefined : launcherStyle()">
     <button
       v-if="!isOpen"
       class="community-launcher"
@@ -400,6 +401,11 @@ onBeforeUnmount(() => {
   .community-chat.chat-open { inset: 0; width: auto; height: auto; align-items: end; justify-items: stretch; padding: 8px; pointer-events: none; }
   .community-chat.chat-open .community-panel { pointer-events: auto; margin: 0 auto; }
   .community-panel { width: calc(100vw - 16px); height: min(590px, calc(100dvh - 16px)); }
+}
+@media (max-width: 760px) {
+  .community-chat.native-launcher:not(.chat-open) { top: max(8px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: auto; bottom: auto; }
+  .community-chat.native-launcher:not(.chat-open) .community-launcher { width: 56px; height: 56px; min-height: 56px; justify-content: center; padding: 0; border-radius: 50%; }
+  .community-chat.native-launcher:not(.chat-open) .community-launcher span { display: none; }
 }
 @media (max-width: 480px) {
   .community-chat {

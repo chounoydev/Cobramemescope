@@ -278,6 +278,7 @@ const liveData = ref(false)
 const query = ref('')
 const activePage = ref<AppPage>('landing')
 const isAdminPortal = ref(window.location.pathname.replace(/\/+$/, '') === '/admin')
+const isNativeApp = Capacitor.isNativePlatform()
 const adminSection = ref<AdminSection>('content')
 const currentSlide = ref(0)
 const announcementTouchStartX = ref<number | null>(null)
@@ -1014,8 +1015,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER.apk'
-  link.download = 'SHIBA-RUG-CHECKER.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.4.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.4.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -1101,7 +1102,7 @@ onUnmounted(() => {
     </main>
   </div>
 
-  <div v-else class="scanner-shell" :data-seasonal-theme="activeSeasonalTheme">
+  <div v-else class="scanner-shell" :class="{ 'native-app': isNativeApp }" :data-seasonal-theme="activeSeasonalTheme">
     <div v-if="activeSeasonalTheme !== 'none'" class="seasonal-effects">
       <template v-if="activeSeasonalTheme === 'new-year'">
         <span

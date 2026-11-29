@@ -800,6 +800,10 @@ body { min-width: 0; background: var(--desk-paper); color: var(--desk-ink); }
     font-size: 13px;
   }
 
+  .scanner-shell.native-app .scanner-sidebar .scanner-brand {
+    padding-left: 58px;
+  }
+
   .scanner-shell .scanner-sidebar .scanner-brand-mark {
     width: 36px;
     height: 38px;
