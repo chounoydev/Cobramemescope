@@ -11,9 +11,40 @@ const detailsLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeade
 const coinDetailsLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false })
 const watchlistMarketLimiter = rateLimit({ windowMs: 60 * 1000, limit: 12, standardHeaders: 'draft-7', legacyHeaders: false })
 
+function parseLimit(value, defaultValue, maximum) {
+  if (value === undefined) return defaultValue
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return null
+  return Math.min(parsed, maximum)
+}
+
+function marketCoinKey(coin) {
+  const chainId = String(coin?.chainId || '').trim().toLowerCase()
+  const rawAddress = String(coin?.address || '').trim()
+  const address = chainId === 'solana' || chainId === 'sui' ? rawAddress : rawAddress.toLowerCase()
+  return chainId && address ? `${chainId}:${address}` : ''
+}
+
 router.post('/trending/watchlist', watchlistMarketLimiter, async (request, response, next) => {
+  const tokens = request.body?.tokens
+  if (!Array.isArray(tokens) || tokens.length > 50) {
+    return response.status(400).json({ error: 'Provide a watchlist array containing no more than 50 tokens.' })
+  }
+  if (tokens.some((token) => {
+    if (!token
+      || typeof token.chainId !== 'string'
+      || !/^[a-z0-9][a-z0-9-]{0,39}$/i.test(token.chainId.trim())
+      || typeof token.address !== 'string'
+      || !token.address.trim()
+      || token.address.trim().length > 64) return true
+    return token.chainId.trim().toLowerCase() === 'sui'
+      && !/^0x[0-9a-f]{1,64}::[a-z_][a-z0-9_]*::[a-z_][a-z0-9_]*$/i.test(token.address.trim())
+  })) {
+    return response.status(400).json({ error: 'Each watchlist token needs a valid chain ID and token address.' })
+  }
   try {
-    const updates = await refreshTrackedMemecoins(request.body?.tokens)
+    const updates = await refreshTrackedMemecoins(tokens)
     response.set('Cache-Control', 'no-store')
     response.json({ updates, updatedAt: new Date().toISOString() })
   } catch (error) {
@@ -36,8 +67,11 @@ router.get('/trending/:chainId/:address', detailsLimiter, async (request, respon
   try {
     const details = await getTrendingMemecoinDetails(chainId, address, interval)
     if (!details) {
-      const promotion = (await getActivePromotions()).find((token) => token.address === address)
+      const promotion = chainId === 'solana'
+        ? (await getActivePromotions()).find((token) => token.address === address)
+        : null
       if (!promotion) return response.status(404).json({ error: 'No market pair was found for this token.' })
+      response.set('Cache-Control', 'no-store')
       return response.json({
         token: { name: promotion.name, symbol: promotion.symbol },
         market: { priceUsd: null, marketCapUsd: null, fdvUsd: null, liquidityUsd: null, volume24hUsd: null, change24h: null, buys24h: null, sells24h: null, pairCreatedAt: promotion.listed_at ? Date.parse(promotion.listed_at) : null, dex: 'Cobra Promotion', pairUrl: '', holderCount: null, holderCountSource: null },
@@ -53,8 +87,8 @@ router.get('/trending/:chainId/:address', detailsLimiter, async (request, respon
 })
 
 router.get('/trending', trendingLimiter, async (request, response, next) => {
-  const requestedLimit = Number.parseInt(request.query.limit, 10) || 40
-  const limit = Math.min(Math.max(requestedLimit, 1), 100)
+  const limit = parseLimit(request.query.limit, 40, 100)
+  if (limit === null) return response.status(400).json({ error: 'Limit must be a whole number from 1 to 100.' })
 
   try {
     const result = await getTrendingMemecoins(limit)
@@ -88,7 +122,9 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       marketStatus: 'LIVE',
       risk: { level: 'limited', label: 'Limited review', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Promotion does not replace an on-chain security review.'] },
     }))
-    const communityTokens = await listCommunityTrackedTokens()
+    const promotedKeys = new Set(promotedCoins.map(marketCoinKey))
+    const communityTokens = (await listCommunityTrackedTokens())
+      .filter((token) => !promotedKeys.has(marketCoinKey({ chainId: 'solana', address: token.address })))
     const communityCoins = communityTokens.map((token) => ({
       rank: 0,
       address: token.address,
@@ -116,7 +152,20 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       marketStatus: 'TRACKING',
       risk: { level: 'unknown', label: 'Community detection', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Contract detected from public community chat. Verify the mint address.'] },
     }))
-    const coins = [...promotedCoins, ...communityCoins, ...result.coins.filter((coin) => `${coin.chainId}:${coin.address}` !== 'solana:' && !promotedCoins.some((promo) => promo.address === coin.address) && !communityCoins.some((tracked) => tracked.address === coin.address))]
+    const includedKeys = new Set()
+    const curatedCoins = [...promotedCoins, ...communityCoins].filter((coin) => {
+      const key = marketCoinKey(coin)
+      if (!key || includedKeys.has(key)) return false
+      includedKeys.add(key)
+      return true
+    })
+    const organicCoins = result.coins.filter((coin) => {
+      const key = marketCoinKey(coin)
+      if (!key || includedKeys.has(key)) return false
+      includedKeys.add(key)
+      return true
+    })
+    const coins = [...curatedCoins, ...organicCoins]
       .slice(0, limit)
       .map((coin, index) => ({ ...coin, rank: index + 1 }))
     response.set('Cache-Control', 'public, max-age=30')
@@ -151,8 +200,8 @@ router.get('/coin/:id', coinDetailsLimiter, async (request, response, next) => {
 })
 
 router.get('/', async (request, response, next) => {
-  const requestedLimit = Number.parseInt(request.query.limit, 10) || 50
-  const limit = Math.min(Math.max(requestedLimit, 1), 50)
+  const limit = parseLimit(request.query.limit, 50, 50)
+  if (limit === null) return response.status(400).json({ error: 'Limit must be a whole number from 1 to 50.' })
 
   try {
     const coins = await getMarket(limit)

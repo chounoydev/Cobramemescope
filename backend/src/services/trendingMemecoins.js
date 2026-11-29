@@ -72,6 +72,11 @@ function isValidSuiTokenAddress(address) {
   return /^0x[0-9a-f]{1,64}::[a-z_][a-z0-9_]*::[a-z_][a-z0-9_]*$/i.test(address)
 }
 
+function normalizeTokenAddress(chainId, address) {
+  const value = String(address || '').trim()
+  return chainId === 'solana' || chainId === 'sui' ? value : value.toLowerCase()
+}
+
 function fallbackTokenImage(address, symbol) {
   let hash = 0
   for (const character of address) hash = (hash * 31 + character.charCodeAt(0)) >>> 0
@@ -123,7 +128,9 @@ function growthLabel(change, buys, sells, ageHours) {
 
 function candidateFromPair(profile, pair) {
   const address = String(profile.tokenAddress || '')
-  const token = [pair.baseToken, pair.quoteToken].find((item) => item?.address?.toLowerCase() === address.toLowerCase())
+  const normalizedAddress = normalizeTokenAddress(pair.chainId, address)
+  const token = [pair.baseToken, pair.quoteToken].find((item) =>
+    normalizeTokenAddress(pair.chainId, item?.address) === normalizedAddress)
   if (!token) return null
 
   const createdAt = numberOrNull(pair.pairCreatedAt)
@@ -224,7 +231,7 @@ async function fetchGeckoDiscoveryProfiles(chainId) {
               const address = String(token?.address || '')
               const symbol = String(token?.symbol || '').trim().toUpperCase()
               if (!address || commonQuoteSymbols.has(symbol)) continue
-              discovered.set(address.toLowerCase(), {
+              discovered.set(normalizeTokenAddress(chainId, address), {
                 chainId,
                 tokenAddress: address,
                 name: token.name || 'Unknown token',
@@ -304,7 +311,7 @@ async function updateTrendingCoins(limit) {
       const chainId = String(profile.chainId || '').toLowerCase()
       const tokenAddress = String(profile.tokenAddress || '').trim()
       if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(chainId) || chainId === 'optimism' || !tokenAddress) continue
-      const key = `${chainId}:${tokenAddress.toLowerCase()}`
+      const key = `${chainId}:${normalizeTokenAddress(chainId, tokenAddress)}`
       const existing = uniqueProfiles.get(key)
       uniqueProfiles.set(key, {
         ...(existing || {}),
@@ -320,7 +327,7 @@ async function updateTrendingCoins(limit) {
     }
   })
   for (const profile of await getGeckoDiscoveryProfiles()) {
-    const key = `${profile.chainId}:${profile.tokenAddress.toLowerCase()}`
+    const key = `${profile.chainId}:${normalizeTokenAddress(profile.chainId, profile.tokenAddress)}`
     const existing = uniqueProfiles.get(key)
     uniqueProfiles.set(key, {
       ...(existing || {}),
@@ -363,9 +370,9 @@ async function updateTrendingCoins(limit) {
   const candidatesByToken = new Map()
   for (const { chainId, profiles: chainProfiles, pairs } of pairResults) {
     for (const profile of chainProfiles) {
-      const profileAddress = profile.tokenAddress.toLowerCase()
+      const profileAddress = normalizeTokenAddress(chainId, profile.tokenAddress)
       const tokenPairs = pairs.filter((pair) => pair.chainId === chainId
-        && [pair.baseToken?.address, pair.quoteToken?.address].some((address) => address?.toLowerCase() === profileAddress))
+        && [pair.baseToken?.address, pair.quoteToken?.address].some((address) => normalizeTokenAddress(chainId, address) === profileAddress))
       tokenPairs.sort((left, right) => (numberOrNull(right.liquidity?.usd) || 0) - (numberOrNull(left.liquidity?.usd) || 0))
       const candidate = tokenPairs.map((pair) => candidateFromPair(profile, pair)).find(Boolean)
       if (!candidate) continue
@@ -434,7 +441,7 @@ export async function refreshTrackedMemecoins(input) {
     .map((item) => {
       const chainId = String(item.chainId).toLowerCase()
       const address = item.address.trim()
-      return [`${chainId}:${address.toLowerCase()}`, { chainId, address }]
+      return [`${chainId}:${normalizeTokenAddress(chainId, address)}`, { chainId, address }]
     })).values()]
   if (requested.length === 0) return []
 
@@ -464,9 +471,9 @@ export async function refreshTrackedMemecoins(input) {
   const marketByAddress = new Map()
   for (const { chainId, tokens, pairs } of pairResults) {
     for (const token of tokens) {
-      const tokenAddress = token.address.toLowerCase()
+      const tokenAddress = normalizeTokenAddress(chainId, token.address)
       const matches = pairs.filter((pair) => pair.chainId === chainId
-        && [pair.baseToken?.address, pair.quoteToken?.address].some((address) => address?.toLowerCase() === tokenAddress))
+        && [pair.baseToken?.address, pair.quoteToken?.address].some((address) => normalizeTokenAddress(chainId, address) === tokenAddress))
       matches.sort((left, right) => (numberOrNull(right.liquidity?.usd) || 0) - (numberOrNull(left.liquidity?.usd) || 0))
       const pair = matches[0]
       if (!pair) continue
@@ -494,7 +501,7 @@ export async function refreshTrackedMemecoins(input) {
   return requested.map((token) => ({
     chainId: token.chainId,
     address: token.address,
-    ...(marketByAddress.get(`${token.chainId}:${token.address.toLowerCase()}`) || { marketStatus: 'UNAVAILABLE' }),
+    ...(marketByAddress.get(`${token.chainId}:${normalizeTokenAddress(token.chainId, token.address)}`) || { marketStatus: 'UNAVAILABLE' }),
   }))
 }
 
@@ -533,9 +540,9 @@ const chartIntervals = {
 
 export async function getTrendingMemecoinDetails(chainId, address, interval = '1h') {
   const pairs = await fetchJson(`${pairsUrl}${encodeURIComponent(chainId)}/${encodeURIComponent(address)}`)
-  const tokenAddress = address.toLowerCase()
+  const tokenAddress = normalizeTokenAddress(chainId, address)
   const matchingPairs = (Array.isArray(pairs) ? pairs : []).filter((pair) => pair.chainId === chainId
-    && [pair.baseToken?.address, pair.quoteToken?.address].some((candidate) => candidate?.toLowerCase() === tokenAddress))
+    && [pair.baseToken?.address, pair.quoteToken?.address].some((candidate) => normalizeTokenAddress(chainId, candidate) === tokenAddress))
   matchingPairs.sort((left, right) => (numberOrNull(right.liquidity?.usd) || 0) - (numberOrNull(left.liquidity?.usd) || 0))
   const pair = matchingPairs[0]
   if (!pair) return null
@@ -545,7 +552,7 @@ export async function getTrendingMemecoinDetails(chainId, address, interval = '1
   const poolAddress = String(pair.pairAddress || '')
   const chartConfig = chartIntervals[interval] || chartIntervals['1h']
   if (network && poolAddress) {
-    const tokenSide = pair.baseToken?.address?.toLowerCase() === tokenAddress ? 'base' : 'quote'
+    const tokenSide = normalizeTokenAddress(chainId, pair.baseToken?.address) === tokenAddress ? 'base' : 'quote'
     const chartUrl = new URL(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/ohlcv/${chartConfig.timeframe}`)
     chartUrl.searchParams.set('aggregate', '1')
     chartUrl.searchParams.set('limit', String(chartConfig.baseLimit))
@@ -601,7 +608,8 @@ export async function getTrendingMemecoinDetails(chainId, address, interval = '1
     chartPoints = chartPoints.slice(-chartConfig.displayLimit)
   }
 
-  const token = [pair.baseToken, pair.quoteToken].find((item) => item?.address?.toLowerCase() === tokenAddress)
+  const token = [pair.baseToken, pair.quoteToken].find((item) =>
+    normalizeTokenAddress(chainId, item?.address) === tokenAddress)
   const createdAt = numberOrNull(pair.pairCreatedAt)
   const scan = chainId === 'sui' ? null : await scanContract(address, { marketPairs: [pair] })
   const holderCount = scan?.security.holderCount ?? null
