@@ -1491,7 +1491,7 @@ onUnmounted(() => {
       </section>
 
       <section v-else-if="activePage === 'tasks'" class="market-page task-center-market-page">
-        <TaskCenter :token="walletSession?.token" @open-login="openAccountLogin" @open-leaderboard="openLeaderboard" />
+        <TaskCenter :token="walletSession?.token" @open-login="openAccountLogin" />
       </section>
       <section v-else-if="activePage === 'leaderboard'" class="market-page leaderboard-market-page">
         <RewardsLeaderboardPage :token="walletSession?.token" @open-login="openAccountLogin" />

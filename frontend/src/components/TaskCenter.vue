@@ -6,14 +6,12 @@ import {
   fetchCobraTasks,
   fetchDailyLoginReward,
   fetchReferralStats,
-  fetchRewardsLeaderboard,
   type CobraTask,
   type DailyLoginReward,
-  type RewardsLeaderboardEntry,
 } from '../lib/api'
 
 const props = defineProps<{ token?: string }>()
-const emit = defineEmits<{ openLogin: []; openLeaderboard: [] }>()
+const emit = defineEmits<{ openLogin: [] }>()
 
 const loading = ref(false)
 const error = ref('')
@@ -24,9 +22,6 @@ const invitedCount = ref(0)
 const referralLoading = ref(false)
 const referralError = ref('')
 const referralNotice = ref('')
-const leaderboard = ref<RewardsLeaderboardEntry[]>([])
-const leaderboardLoading = ref(false)
-const leaderboardError = ref('')
 const inviteLink = computed(() => {
   if (!referralCode.value) return ''
   const url = new URL('/', import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin)
@@ -51,13 +46,9 @@ async function load() {
     referralLoading.value = false
     referralError.value = ''
     referralNotice.value = ''
-    leaderboard.value = []
-    leaderboardLoading.value = false
-    leaderboardError.value = ''
     return
   }
   void loadReferralStats()
-  void loadRewardsLeaderboard()
   loading.value = true
   error.value = ''
   try {
@@ -93,24 +84,6 @@ async function loadReferralStats() {
     referralError.value = cause instanceof Error ? cause.message : 'Could not load your invite link.'
   } finally {
     if (props.token === token) referralLoading.value = false
-  }
-}
-
-async function loadRewardsLeaderboard() {
-  const token = props.token
-  if (!token) return
-  leaderboard.value = []
-  leaderboardLoading.value = true
-  leaderboardError.value = ''
-  try {
-    const result = await fetchRewardsLeaderboard(token, 10, 0)
-    if (props.token !== token) return
-    leaderboard.value = result.leaders
-  } catch (cause) {
-    if (props.token !== token) return
-    leaderboardError.value = cause instanceof Error ? cause.message : 'Could not load the points leaderboard.'
-  } finally {
-    if (props.token === token) leaderboardLoading.value = false
   }
 }
 
@@ -251,33 +224,6 @@ watch(() => props.token, load)
         <p v-if="referralNotice" class="task-referral-notice" role="status">{{ referralNotice }}</p>
       </section>
 
-      <section class="task-leaderboard-panel" aria-labelledby="task-leaderboard-heading">
-        <div class="task-section-head">
-          <div><span class="task-label">COMMUNITY LEADERBOARD</span><h2 id="task-leaderboard-heading">Top 10 SHIBA point holders</h2></div>
-          <span>RANKED BY POINTS</span>
-        </div>
-        <p class="task-leaderboard-caption">See the community’s current SHIBA RUG CHECKER point balances and successful invites. Rug Checker Inu coins remain not launched.</p>
-        <p v-if="leaderboardLoading" class="task-leaderboard-message" role="status">Loading the top point holders…</p>
-        <p v-else-if="leaderboardError" class="task-leaderboard-message task-leaderboard-error" role="alert">{{ leaderboardError }}</p>
-        <p v-else-if="leaderboard.length === 0" class="task-leaderboard-message">No SHIBA points have been earned yet.</p>
-        <div v-else class="task-leaderboard-table-wrap">
-          <table class="task-leaderboard-table">
-            <thead>
-              <tr><th scope="col">RANK</th><th scope="col">MEMBER</th><th scope="col">SUCCESSFUL INVITES</th><th scope="col">SHIBA POINTS</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="leader in leaderboard" :key="leader.rank" :class="{ 'task-leaderboard-top-three': leader.rank <= 3 }">
-                <td><span class="task-leaderboard-rank">{{ String(leader.rank).padStart(2, '0') }}</span></td>
-                <th scope="row">{{ leader.username || 'SHIBA MEMBER' }}</th>
-                <td>{{ leader.invitedCount.toLocaleString() }}</td>
-                <td><span class="task-leaderboard-points"><img src="/shiba-rug-checker-points-coin.png" alt="" />{{ leader.points.toLocaleString() }}</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <button type="button" class="task-leaderboard-link" @click="emit('openLeaderboard')">VIEW FULL LEADERBOARD <span aria-hidden="true">→</span></button>
-      </section>
-
       <section class="task-mission-panel" aria-labelledby="task-missions-heading">
         <div class="task-section-head">
           <div><span class="task-label">COMMUNITY MISSIONS</span><h2 id="task-missions-heading">Available tasks</h2></div>
@@ -347,7 +293,7 @@ watch(() => props.token, load)
     .scan-eyebrow { color: #8a999d; font: 700 .66rem 'DM Mono', monospace; letter-spacing: .09em; }
     .scan-eyebrow span { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #8ff0b1; box-shadow: 0 0 12px rgba(143, 240, 177, .8); }
     .scan-eyebrow b { margin: 0 5px; color: #5f7074; }
-    .task-login-panel, .daily-login-card, .task-referral-card, .task-leaderboard-panel, .task-mission-panel { border: 1px solid rgba(174, 195, 199, .14); border-radius: 16px; background: rgba(7, 18, 19, .92); }
+    .task-login-panel, .daily-login-card, .task-referral-card, .task-mission-panel { border: 1px solid rgba(174, 195, 199, .14); border-radius: 16px; background: rgba(7, 18, 19, .92); }
     .task-login-panel { padding: 38px; text-align: center; }
     .task-login-panel > span { color: #78d99d; font: 700 .68rem 'DM Mono', monospace; letter-spacing: .12em; }
     .task-login-panel h2 { margin: 12px 0 8px; font-size: 2rem; }
@@ -376,21 +322,6 @@ watch(() => props.token, load)
     .task-referral-error { color: #ffc3c3; }
     .task-referral-notice { color: #a9f1c4; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-    .task-leaderboard-panel { overflow: hidden; }
-    .task-leaderboard-link { display: flex; min-height: 40px; align-items: center; justify-content: center; gap: 7px; margin: 0 24px 18px; padding: 8px 11px; border: 1px solid rgba(143,240,177,.25); border-radius: 7px; background: rgba(143,240,177,.06); color: #a9f1c4; font: 700 .6rem 'DM Mono', monospace; letter-spacing: .06em; white-space: nowrap; cursor: pointer; }
-    .task-leaderboard-link:hover { border-color: rgba(143,240,177,.52); background: rgba(143,240,177,.11); }
-    .task-leaderboard-caption, .task-leaderboard-message { margin: 0; padding: 16px 24px; color: #91a0a4; font-size: .82rem; }
-    .task-leaderboard-error { color: #ffc3c3; }
-    .task-leaderboard-table-wrap { overflow-x: auto; }
-    .task-leaderboard-table { width: 100%; min-width: 560px; border-collapse: collapse; text-align: left; }
-    .task-leaderboard-table th, .task-leaderboard-table td { padding: 13px 20px; border-top: 1px solid rgba(174, 195, 199, .08); }
-    .task-leaderboard-table thead th { color: #819096; font: 700 .61rem 'DM Mono', monospace; letter-spacing: .08em; white-space: nowrap; }
-    .task-leaderboard-table tbody td, .task-leaderboard-table tbody th { color: #dce8e8; font-size: .83rem; }
-    .task-leaderboard-table tbody th { font-weight: 700; text-align: left; }
-    .task-leaderboard-rank { display: inline-grid; min-width: 32px; min-height: 28px; place-items: center; border-radius: 7px; background: rgba(174, 195, 199, .08); color: #aab8bb; font: 700 .72rem 'DM Mono', monospace; }
-    .task-leaderboard-top-three .task-leaderboard-rank { background: rgba(143, 240, 177, .12); color: #8ff0b1; }
-    .task-leaderboard-points { display: inline-flex; align-items: center; gap: 7px; color: #dfc3ff; font: 700 .8rem 'DM Mono', monospace; white-space: nowrap; }
-    .task-leaderboard-points img { width: 25px; height: 25px; object-fit: contain; }
     .task-center-error { margin: 0; padding: 12px 14px; border: 1px solid rgba(255, 112, 112, .28); border-radius: 8px; background: rgba(255, 72, 72, .08); color: #ffc3c3; }
     .task-mission-panel { overflow: hidden; }
     .task-section-head { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px; border-bottom: 1px solid rgba(174, 195, 199, .1); }
@@ -416,7 +347,6 @@ watch(() => props.token, load)
       .task-balances { min-width: 0; grid-template-columns: 1fr; }
       .task-referral-link { flex-direction: column; }
       .task-referral-link button { width: 100%; }
-      .task-leaderboard-table th, .task-leaderboard-table td { padding: 12px 14px; }
       .streak-score span { flex: 1; }
       .task-mission-row { grid-template-columns: 42px 1fr; }
       .task-mission-row .task-reward { grid-column: 2; justify-content: flex-start; text-align: left; }

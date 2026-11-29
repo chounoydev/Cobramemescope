@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
-import { fetchRewardsLeaderboard, type RewardsLeaderboardEntry } from '../lib/api'
+import { computed, onMounted, ref, watch } from 'vue'
+import { fetchRewardsLeaderboard, type RewardsLeaderboardEntry, type RewardsLeaderboardSort } from '../lib/api'
 
 const props = defineProps<{ token?: string }>()
 const emit = defineEmits<{ openLogin: [] }>()
@@ -9,8 +9,16 @@ const leaders = ref<RewardsLeaderboardEntry[]>([])
 const total = ref(0)
 const offset = ref(0)
 const pageSize = 20
+const sort = ref<RewardsLeaderboardSort>('points')
 const loading = ref(false)
 const error = ref('')
+const podiumLeaders = computed(() => {
+  if (offset.value !== 0) return []
+  const leadersByRank = new Map(leaders.value.map((leader) => [leader.rank, leader]))
+  return [leadersByRank.get(1), leadersByRank.get(2), leadersByRank.get(3)]
+    .filter((leader): leader is RewardsLeaderboardEntry => leader !== undefined)
+})
+const tableLeaders = computed(() => offset.value === 0 ? leaders.value.slice(3) : leaders.value)
 
 async function load(resetOffset = false) {
   const token = props.token
@@ -29,7 +37,7 @@ async function load(resetOffset = false) {
   loading.value = true
   error.value = ''
   try {
-    const result = await fetchRewardsLeaderboard(token, pageSize, requestOffset)
+    const result = await fetchRewardsLeaderboard(token, pageSize, requestOffset, sort.value)
     if (props.token !== token || offset.value !== requestOffset) return
     leaders.value = result.leaders
     total.value = result.total
@@ -45,6 +53,11 @@ function changePage(direction: -1 | 1) {
   const nextOffset = offset.value + direction * pageSize
   if (nextOffset < 0 || nextOffset >= total.value || loading.value) return
   offset.value = nextOffset
+  void load()
+}
+
+function changeSort() {
+  offset.value = 0
   void load()
 }
 
@@ -77,23 +90,43 @@ watch(() => props.token, () => load(true))
         <article class="leaderboard-summary-card">
           <span>MEMBERS ON THE BOARD</span>
           <strong>{{ total.toLocaleString() }}</strong>
-          <small>Ranked by current SHIBA points</small>
+          <small>Members with SHIBA points</small>
         </article>
         <article class="leaderboard-summary-card leaderboard-coin-note">
           <img src="/rug-checker-inu-coin.png" alt="" />
           <div><span>RUG CHECKER INU</span><strong>Not launched</strong><small>Token coins are not included in this ranking.</small></div>
         </article>
-        <article v-if="leaders[0]" class="leaderboard-summary-card leaderboard-leader-card">
-          <span>NO. 1 MEMBER</span>
-          <strong>{{ leaders[0].username || 'SHIBA MEMBER' }}</strong>
-          <small>{{ leaders[0].points.toLocaleString() }} SHIBA points · {{ leaders[0].invitedCount.toLocaleString() }} successful invites</small>
-        </article>
       </div>
+
+      <section v-if="podiumLeaders.length" class="leaderboard-podium" aria-label="Top three community members">
+        <article
+          v-for="leader in podiumLeaders"
+          :key="leader.rank"
+          class="leaderboard-podium-card"
+          :class="`leaderboard-podium-rank-${leader.rank}`"
+        >
+          <span class="leaderboard-podium-medal">{{ leader.rank === 1 ? '♛' : `#${leader.rank}` }}</span>
+          <span class="leaderboard-podium-avatar" aria-hidden="true">{{ (leader.username || 'S').slice(0, 1).toUpperCase() }}</span>
+          <strong>{{ leader.username || 'SHIBA MEMBER' }}</strong>
+          <span class="leaderboard-podium-score" :class="`leaderboard-podium-score-${sort}`">
+            <img v-if="sort === 'points'" src="/shiba-rug-checker-points-coin.png" alt="" />
+            {{ sort === 'points' ? leader.points.toLocaleString() : leader.invitedCount.toLocaleString() }}
+          </span>
+          <small>{{ sort === 'points' ? 'SHIBA POINTS' : 'SUCCESSFUL INVITES' }}</small>
+          <p>{{ sort === 'points' ? `${leader.invitedCount.toLocaleString()} successful invites` : `${leader.points.toLocaleString()} SHIBA points` }}</p>
+        </article>
+      </section>
 
       <section class="leaderboard-table-panel" aria-labelledby="leaderboard-table-heading">
         <header class="leaderboard-table-heading">
-          <div><span>POINTS SEASON</span><h2 id="leaderboard-table-heading">Community rankings</h2></div>
-          <span>SHOWING {{ offset + 1 }}–{{ Math.min(offset + leaders.length, total) }} OF {{ total.toLocaleString() }}</span>
+          <div><span>COMMUNITY STANDINGS</span><h2 id="leaderboard-table-heading">{{ sort === 'points' ? 'Top point holders' : 'Top inviters' }}</h2></div>
+          <label class="leaderboard-sort-control">
+            <span>RANK BY</span>
+            <select v-model="sort" :disabled="loading" aria-label="Rank leaderboard by" @change="changeSort">
+              <option value="points">Total points</option>
+              <option value="invites">Successful invites</option>
+            </select>
+          </label>
         </header>
         <p v-if="loading && leaders.length === 0" class="leaderboard-message" role="status">Loading community rankings…</p>
         <p v-else-if="error" class="leaderboard-message leaderboard-error" role="alert">{{ error }}</p>
@@ -104,7 +137,7 @@ watch(() => props.token, () => load(true))
               <tr><th scope="col">RANK</th><th scope="col">MEMBER</th><th scope="col">SUCCESSFUL INVITES</th><th scope="col">SHIBA RUG CHECKER POINTS</th></tr>
             </thead>
             <tbody>
-              <tr v-for="leader in leaders" :key="leader.rank" :class="{ 'leaderboard-top-three': leader.rank <= 3 }">
+              <tr v-for="leader in tableLeaders" :key="leader.rank">
                 <td><span class="leaderboard-rank" :class="`leaderboard-rank-${leader.rank}`">{{ String(leader.rank).padStart(2, '0') }}</span></td>
                 <th scope="row">
                   <span class="leaderboard-member">
@@ -144,7 +177,7 @@ watch(() => props.token, () => load(true))
 .leaderboard-page-header p { margin: 0; color: #91a0a4; }
 .leaderboard-refresh { min-height: 40px; padding: 0 14px; border: 1px solid rgba(143,240,177,.25); border-radius: 8px; background: rgba(143,240,177,.06); color: #a9f1c4; font: 700 .65rem 'DM Mono', monospace; letter-spacing: .06em; white-space: nowrap; cursor: pointer; }
 .leaderboard-refresh span { margin-left: 6px; font-size: 1rem; }
-.leaderboard-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.leaderboard-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .leaderboard-summary-card { display: grid; min-height: 128px; align-content: center; gap: 7px; padding: 18px; border: 1px solid rgba(174,195,199,.14); border-radius: 14px; background: linear-gradient(135deg, rgba(10,25,32,.98), rgba(7,18,19,.94)); }
 .leaderboard-summary-card > span, .leaderboard-coin-note > div > span { color: #87dba4; font: 700 .62rem 'DM Mono', monospace; letter-spacing: .1em; }
 .leaderboard-summary-card > strong { overflow: hidden; color: #f0f5f2; font-size: 1.5rem; text-overflow: ellipsis; white-space: nowrap; }
@@ -154,12 +187,30 @@ watch(() => props.token, () => load(true))
 .leaderboard-coin-note > div { display: grid; gap: 5px; }
 .leaderboard-coin-note > div > span { color: #e6bd67; }
 .leaderboard-coin-note > div > strong { color: #fff3d4; font-size: 1rem; }
-.leaderboard-leader-card { border-color: rgba(193,124,255,.28); background: linear-gradient(135deg, rgba(79,35,113,.24), rgba(12,16,29,.94)); }
-.leaderboard-leader-card > span { color: #d9b2ff; }
+.leaderboard-podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
+.leaderboard-podium-card { display: grid; min-width: 0; min-height: 210px; justify-items: center; align-content: center; gap: 8px; padding: 18px 12px; border: 1px solid rgba(174,195,199,.16); border-radius: 14px; background: linear-gradient(155deg, rgba(14,32,45,.96), rgba(7,18,19,.96)); text-align: center; }
+.leaderboard-podium-rank-1 { order: 2; min-height: 236px; border-color: rgba(244,190,67,.4); background: linear-gradient(155deg, rgba(95,67,22,.45), rgba(9,20,29,.98)); }
+.leaderboard-podium-rank-2 { order: 1; }
+.leaderboard-podium-rank-3 { order: 3; }
+.leaderboard-podium-medal { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: rgba(196,211,219,.1); color: #d4e0e5; font: 800 .72rem 'DM Mono', monospace; }
+.leaderboard-podium-rank-1 .leaderboard-podium-medal { background: rgba(244,190,67,.17); color: #ffd36f; font-size: 1.15rem; }
+.leaderboard-podium-rank-3 .leaderboard-podium-medal { background: rgba(202,132,88,.13); color: #dfa17a; }
+.leaderboard-podium-avatar { display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid rgba(143,240,177,.28); border-radius: 50%; background: linear-gradient(135deg, rgba(143,240,177,.24), rgba(75,41,108,.5)); color: #e3f7e9; font-size: 1.1rem; font-weight: 800; }
+.leaderboard-podium-rank-1 .leaderboard-podium-avatar { width: 56px; height: 56px; border-color: rgba(244,190,67,.55); background: linear-gradient(135deg, rgba(244,190,67,.27), rgba(75,41,108,.5)); }
+.leaderboard-podium-card > strong { max-width: 100%; overflow: hidden; color: #edf4f4; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
+.leaderboard-podium-score { display: inline-flex; align-items: center; gap: 6px; font: 800 1.12rem 'DM Mono', monospace; }
+.leaderboard-podium-score-points { color: #e0c3ff; }
+.leaderboard-podium-score-invites { color: #a9f1c4; }
+.leaderboard-podium-score img { width: 25px; height: 25px; object-fit: contain; }
+.leaderboard-podium-card > small { color: #aab8bb; font: 700 .57rem 'DM Mono', monospace; letter-spacing: .08em; }
+.leaderboard-podium-card > p { margin: 0; color: #91a0a4; font-size: .73rem; }
 .leaderboard-table-panel { overflow: hidden; border: 1px solid rgba(174,195,199,.14); border-radius: 16px; background: rgba(7,18,19,.94); }
 .leaderboard-table-heading { display: flex; min-height: 76px; align-items: center; justify-content: space-between; gap: 12px; padding: 17px 22px; border-bottom: 1px solid rgba(174,195,199,.12); }
-.leaderboard-table-heading > div > span, .leaderboard-table-heading > span { color: #819096; font: 700 .61rem 'DM Mono', monospace; letter-spacing: .08em; }
+.leaderboard-table-heading > div > span { color: #819096; font: 700 .61rem 'DM Mono', monospace; letter-spacing: .08em; }
 .leaderboard-table-heading h2 { margin: 5px 0 0; color: #edf4f4; font-size: 1.35rem; }
+.leaderboard-sort-control { display: flex; align-items: center; gap: 9px; color: #819096; font: 700 .59rem 'DM Mono', monospace; letter-spacing: .08em; }
+.leaderboard-sort-control select { min-height: 38px; min-width: 170px; padding: 0 30px 0 12px; border: 1px solid rgba(244,190,67,.35); border-radius: 999px; appearance: auto; background: #182332; color: #ffe091; font: 700 .72rem 'DM Mono', monospace; letter-spacing: 0; cursor: pointer; }
+.leaderboard-sort-control select:focus-visible { outline: 2px solid #ffd36f; outline-offset: 2px; }
 .leaderboard-table-wrap { overflow-x: auto; }
 .leaderboard-table { width: 100%; min-width: 610px; border-collapse: collapse; text-align: left; }
 .leaderboard-table th, .leaderboard-table td { padding: 13px 20px; border-bottom: 1px solid rgba(174,195,199,.08); }
@@ -194,7 +245,11 @@ watch(() => props.token, () => load(true))
   .leaderboard-page-header { align-items: flex-start; flex-direction: column; }
   .leaderboard-summary-grid { grid-template-columns: 1fr; }
   .leaderboard-summary-card { min-height: 100px; }
+  .leaderboard-podium { grid-template-columns: 1fr; align-items: stretch; }
+  .leaderboard-podium-card, .leaderboard-podium-rank-1 { order: initial; min-height: 190px; }
   .leaderboard-table-heading { align-items: flex-start; flex-direction: column; }
+  .leaderboard-sort-control { width: 100%; align-items: flex-start; flex-direction: column; }
+  .leaderboard-sort-control select { width: 100%; }
   .leaderboard-table th, .leaderboard-table td { padding: 12px 14px; }
   .leaderboard-pagination { align-items: flex-start; flex-direction: column; }
 }

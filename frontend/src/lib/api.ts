@@ -280,6 +280,8 @@ export type RewardsLeaderboardEntry = {
   invitedCount: number
 }
 
+export type RewardsLeaderboardSort = 'points' | 'invites'
+
 export type RewardsLeaderboardPage = {
   leaders: RewardsLeaderboardEntry[]
   total: number
@@ -821,8 +823,8 @@ export async function fetchDailyLoginReward(token: string): Promise<DailyLoginRe
   return payload
 }
 
-export async function fetchRewardsLeaderboard(token: string, limit = 10, offset = 0): Promise<RewardsLeaderboardPage> {
-  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+export async function fetchRewardsLeaderboard(token: string, limit = 10, offset = 0, sort: RewardsLeaderboardSort = 'points'): Promise<RewardsLeaderboardPage> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset), sort })
   const response = await fetch(`${apiBaseUrl}/api/rewards/leaderboard?${params}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
   const payload = await readApiResponse<{ leaders?: RewardsLeaderboardEntry[]; total?: number; limit?: number; offset?: number; error?: string }>(response, 'Could not load the points leaderboard.')
   if (!response.ok || !Array.isArray(payload.leaders) || !payload.leaders.every((leader) =>

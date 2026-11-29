@@ -48,6 +48,10 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
   const parsedOffset = Number.parseInt(String(request.query.offset || '0'), 10)
   const limit = Math.min(Math.max(Number.isNaN(parsedLimit) ? 50 : parsedLimit, 1), 50)
   const offset = Math.max(Number.isNaN(parsedOffset) ? 0 : parsedOffset, 0)
+  const sort = request.query.sort === 'invites' ? 'invites' : 'points'
+  const orderBy = sort === 'invites'
+    ? 'invited_count DESC, points DESC, identity_key'
+    : 'points DESC, invited_count DESC, identity_key'
   try {
     await ensureRewardsTables()
     const result = await query(
@@ -64,14 +68,21 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
          WHERE referred_by_identity_key IS NOT NULL
          GROUP BY referred_by_identity_key
        ),
-       leaderboard AS (
-         SELECT ROW_NUMBER() OVER (ORDER BY balances.points DESC, balances.identity_key)::INTEGER AS rank,
+       scored AS (
+         SELECT balances.identity_key,
                 COALESCE(NULLIF(BTRIM(profiles.username), ''), 'SHIBA MEMBER') AS username,
                 balances.points,
                 COALESCE(referral_counts.invited_count, 0)::INTEGER AS invited_count
          FROM point_balances AS balances
          LEFT JOIN user_profiles AS profiles ON profiles.identity_key = balances.identity_key
          LEFT JOIN referral_counts ON referral_counts.identity_key = balances.identity_key
+       ),
+       leaderboard AS (
+         SELECT ROW_NUMBER() OVER (ORDER BY ${orderBy})::INTEGER AS rank,
+                username,
+                points,
+                invited_count
+         FROM scored
        )
        SELECT leaderboard.*,
               (SELECT COUNT(*)::INTEGER FROM leaderboard) AS total_count
@@ -91,6 +102,7 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
       total: Number(result.rows[0]?.total_count || 0),
       limit,
       offset,
+      sort,
     })
   } catch (error) {
     next(error)
