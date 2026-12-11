@@ -30,6 +30,12 @@ type WalletSession = { address: string; token: string; username?: string } | nul
 type AndroidAppUpdate = { versionName: string; versionCode: number; downloadUrl: string }
 type MarketTimeframe = 'm5' | 'h1' | 'h6' | 'h24'
 type MarketFilterValue = string | number
+function isRunningInstalledApp() {
+  return Capacitor.isNativePlatform()
+    || window.matchMedia('(display-mode: standalone)').matches
+    || ('standalone' in navigator && navigator.standalone === true)
+}
+
 type MarketFilterValues = {
   minMarketCap: MarketFilterValue
   maxMarketCap: MarketFilterValue
@@ -374,12 +380,12 @@ const currentSlide = ref(0)
 const announcementTouchStartX = ref<number | null>(null)
 const installPrompt = ref<InstallPromptEvent | null>(null)
 const installMessage = ref('')
-const appRewardPoints = ref(20_000)
-const appRewardClaimAmount = ref(20_000)
+const appRewardPoints = ref(50_000)
+const appRewardClaimAmount = ref(50_000)
 const appRewardClaimed = ref(false)
 const appRewardStatusLoading = ref(false)
 const appRewardClaiming = ref(false)
-const appRewardReadyToClaim = ref(Capacitor.isNativePlatform())
+const appRewardReadyToClaim = ref(false)
 const appRewardDialogOpen = ref(false)
 const appRewardAddedPoints = ref(0)
 const appRewardCurrentBalance = ref<number | null>(null)
@@ -391,7 +397,7 @@ const openingAndroidUpdate = ref(false)
 const isAndroidDevice = /android/i.test(navigator.userAgent)
 const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-const isPwaInstalled = ref(Capacitor.isNativePlatform())
+const isPwaInstalled = ref(isRunningInstalledApp())
 const currentAnnouncement = computed(() => landingSlides.value.length
   ? landingSlides.value[currentSlide.value % landingSlides.value.length]
   : null)
@@ -1211,7 +1217,7 @@ function handleWalletSession(session: WalletSession) {
     return
   }
   resetAppDownloadRewardState()
-  void loadAppDownloadRewardStatus(session.token)
+  if (isPwaInstalled.value) void loadAppDownloadRewardStatus(session.token)
   void loadAdminAccess(session)
 }
 
@@ -1314,11 +1320,12 @@ function captureInstallPrompt(event: Event) {
 }
 
 function resetAppDownloadRewardState() {
-  appRewardPoints.value = 20_000
-  appRewardClaimAmount.value = 20_000
+  appRewardPoints.value = 50_000
+  appRewardClaimAmount.value = 50_000
   appRewardClaimed.value = false
   appRewardStatusLoading.value = false
   appRewardClaiming.value = false
+  appRewardReadyToClaim.value = false
   appRewardDialogOpen.value = false
   appRewardAddedPoints.value = 0
   appRewardCurrentBalance.value = null
@@ -1327,6 +1334,7 @@ function resetAppDownloadRewardState() {
 }
 
 async function loadAppDownloadRewardStatus(token: string) {
+  if (!isPwaInstalled.value) return
   appRewardStatusLoading.value = true
   try {
     const status = await fetchAppDownloadRewardStatus(token)
@@ -1335,16 +1343,14 @@ async function loadAppDownloadRewardStatus(token: string) {
     appRewardClaimAmount.value = status.claimAmount
     appRewardClaimed.value = status.claimed
     appRewardCurrentBalance.value = status.totalPoints
+    appRewardReadyToClaim.value = !status.claimed
     if (status.claimed) {
-      appRewardReadyToClaim.value = false
       appRewardDialogOpen.value = false
       installMessage.value = `This account has already claimed its ${status.rewardPoints.toLocaleString()}-point app reward.`
     } else if (status.previouslyAwarded > 0) {
-      appRewardReadyToClaim.value = true
-      installMessage.value = `You previously received ${status.previouslyAwarded.toLocaleString()} app reward points. Claim ${status.claimAmount.toLocaleString()} more to reach ${status.rewardPoints.toLocaleString()} total.`
+      installMessage.value = `Your earlier ${status.previouslyAwarded.toLocaleString()} app reward points remain in your balance. Claim the new ${status.rewardPoints.toLocaleString()}-point app reward here.`
     }
-    if (!status.claimed && (appRewardReadyToClaim.value || isPwaInstalled.value)) {
-      appRewardReadyToClaim.value = true
+    if (!status.claimed) {
       appRewardDialogOpen.value = true
     }
   } catch (error) {
@@ -1357,25 +1363,43 @@ async function loadAppDownloadRewardStatus(token: string) {
 }
 
 function markPwaInstalled() {
-  isPwaInstalled.value = true
-  appRewardReadyToClaim.value = true
   installPrompt.value = null
-  if (!appRewardClaimed.value) {
-    appRewardDialogOpen.value = true
-    installMessage.value = 'App installation detected. Claim your one-time SHIBA Points reward in the confirmation.'
+  if (!isPwaInstalled.value) {
+    installMessage.value = 'Installation is complete. Open SHIBA RUG CHECKER from your home screen and sign in there to claim the app reward.'
+    return
   }
+  const token = walletSession.value?.token
+  if (!token) {
+    installMessage.value = 'Sign in inside the installed app to check your app reward.'
+    return
+  }
+  void loadAppDownloadRewardStatus(token)
 }
 
 function openAppDownloadRewardClaim() {
-  appRewardReadyToClaim.value = true
+  if (!isPwaInstalled.value) {
+    installMessage.value = 'Install the app, open it from your home screen, and sign in there to claim the reward.'
+    return
+  }
+  if (!walletSession.value?.token) {
+    installMessage.value = 'Sign in inside the installed app to claim the reward.'
+    openAccountLogin()
+    return
+  }
+  if (!appRewardReadyToClaim.value || appRewardStatusLoading.value) return
   appRewardDialogError.value = ''
   appRewardDialogOpen.value = true
 }
 
+function retryAppDownloadRewardStatus() {
+  const token = walletSession.value?.token
+  if (isPwaInstalled.value && token) void loadAppDownloadRewardStatus(token)
+}
+
 async function claimAppDownloadBonus() {
-  if (!appRewardReadyToClaim.value && !isPwaInstalled.value) {
-    appRewardDialogError.value = 'Start the app download or install first, then claim your reward.'
-    appRewardDialogOpen.value = true
+  if (!isPwaInstalled.value) {
+    appRewardDialogOpen.value = false
+    installMessage.value = 'Install the app, open it from your home screen, and sign in there to claim the reward.'
     return
   }
   const token = walletSession.value?.token
@@ -1385,7 +1409,7 @@ async function claimAppDownloadBonus() {
     openAccountLogin()
     return
   }
-  if (appRewardClaiming.value || appRewardStatusLoading.value) return
+  if (!appRewardReadyToClaim.value || appRewardClaiming.value || appRewardStatusLoading.value) return
 
   appRewardClaiming.value = true
   try {
@@ -1403,8 +1427,6 @@ async function claimAppDownloadBonus() {
     const greeting = username ? `Congratulations, ${username}!` : 'Congratulations!'
     if (reward.alreadyClaimed) {
       installMessage.value = `This account has already received its full ${reward.rewardPoints.toLocaleString()}-point app reward. Current SHIBA points balance: ${reward.totalPoints.toLocaleString()}.`
-    } else if (reward.previouslyAwarded > 0) {
-      installMessage.value = `${greeting} Your app reward now totals ${reward.rewardPoints.toLocaleString()} SHIBA Points; ${reward.awarded.toLocaleString()} points were added. Current balance: ${reward.totalPoints.toLocaleString()} SHIBA Points.`
     } else {
       installMessage.value = `${greeting} You have received ${reward.awarded.toLocaleString()} SHIBA Points! Current balance: ${reward.totalPoints.toLocaleString()} SHIBA Points.`
     }
@@ -1491,8 +1513,13 @@ async function openAndroidAppUpdate() {
 async function installMemeScopeApp() {
   installMessage.value = ''
   if (isPwaInstalled.value) {
-    openAppDownloadRewardClaim()
-    installMessage.value = 'SHIBA RUG CHECKER is installed. Your reward confirmation is ready.'
+    if (walletSession.value?.token) {
+      if (appRewardReadyToClaim.value) openAppDownloadRewardClaim()
+      else void loadAppDownloadRewardStatus(walletSession.value.token)
+    } else {
+      installMessage.value = 'Sign in inside the installed app to check your app reward.'
+      openAccountLogin()
+    }
     return
   }
 
@@ -1503,12 +1530,8 @@ async function installMemeScopeApp() {
       const choice = await prompt.userChoice
       installPrompt.value = null
       installMessage.value = choice.outcome === 'accepted'
-        ? 'Installation started. Your reward confirmation is ready; sign in if prompted, then claim your SHIBA Points.'
+        ? 'Installation started. Open SHIBA RUG CHECKER from your home screen and sign in there to claim the reward.'
         : 'Installation was cancelled. You can install later from your browser’s menu.'
-      if (choice.outcome === 'accepted') {
-        appRewardReadyToClaim.value = true
-        openAppDownloadRewardClaim()
-      }
     } catch (error) {
       console.error('SHIBA RUG CHECKER install prompt failed:', error)
       installMessage.value = 'The install prompt could not open. Use your browser’s install icon or menu to add SHIBA RUG CHECKER.'
@@ -1527,14 +1550,12 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.17.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.17.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.19.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.19.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
-  appRewardReadyToClaim.value = true
-  if (!appRewardClaimed.value) openAppDownloadRewardClaim()
-  installMessage.value = 'APK download started. Sign in if prompted, then claim your SHIBA Points in the confirmation.'
+  installMessage.value = 'APK download started. Install and open the app, then sign in there to claim the reward.'
 }
 
 onMounted(() => {
@@ -1553,7 +1574,7 @@ onMounted(() => {
   window.addEventListener('popstate', handleHistoryNavigation)
   window.addEventListener('beforeinstallprompt', captureInstallPrompt)
   window.addEventListener('appinstalled', markPwaInstalled)
-  isPwaInstalled.value = Capacitor.isNativePlatform() || window.matchMedia('(display-mode: standalone)').matches
+  isPwaInstalled.value = isRunningInstalledApp()
   void recordSiteActivity('site_visit')
   void loadSiteTheme()
   void loadLandingEvents()
@@ -1943,7 +1964,7 @@ onUnmounted(() => {
             <article>
               <span>03</span>
               <strong>Use the Mobile App</strong>
-              <p>Install the responsive research desk, then sign in and claim a one-time reward of up to 20,000 in-app SHIBA Points. Accounts that claimed the earlier 300-point bonus can claim only the remainder. These points are not cash or on-chain $SRC. Follow markets and watchlists from mobile; wallet actions still require your approval.</p>
+              <p>Install and open the responsive research desk, then sign in inside the app to claim a one-time 50,000-point reward. Earlier app rewards remain in your balance and do not reduce this reward. These points are not cash or on-chain $SRC. Follow markets and watchlists from mobile; wallet actions still require your approval.</p>
               <button type="button" @click="installMemeScopeApp">INSTALL OR OPEN APP <b>↗</b></button>
             </article>
             <article>
@@ -2007,9 +2028,9 @@ onUnmounted(() => {
           <div class="mobile-install-copy">
             <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ON MOBILE</div>
             <h2 id="mobile-install-title">Your risk desk, in your pocket.</h2>
-            <p>Download or install SHIBA RUG CHECKER, then claim up to {{ appRewardPoints.toLocaleString() }} in-app SHIBA Points. Claimed points are added to your existing balance. Earlier 300-point claimants can claim the remainder to reach 20,000 total; points are not cash or on-chain $SRC.</p>
+            <p>Install and open SHIBA RUG CHECKER, then sign in inside the app to claim a one-time {{ appRewardPoints.toLocaleString() }}-point reward. It is added to your existing balance. Points are not cash or on-chain $SRC.</p>
             <button
-              v-if="appRewardClaimed"
+              v-if="isPwaInstalled && walletSession?.token && appRewardClaimed"
               type="button"
               class="mobile-install-button"
               disabled
@@ -2019,7 +2040,25 @@ onUnmounted(() => {
               <span aria-hidden="true">✓</span>
             </button>
             <button
-              v-else-if="isPwaInstalled || appRewardReadyToClaim"
+              v-else-if="isPwaInstalled && !walletSession?.token"
+              type="button"
+              class="mobile-install-button"
+              @click="openAccountLogin"
+            >
+              SIGN IN TO UNLOCK REWARD
+              <span aria-hidden="true">→</span>
+            </button>
+            <button
+              v-else-if="isPwaInstalled && appRewardStatusLoading"
+              type="button"
+              class="mobile-install-button"
+              disabled
+            >
+              CHECKING REWARD…
+              <span aria-hidden="true">…</span>
+            </button>
+            <button
+              v-else-if="isPwaInstalled && walletSession?.token && appRewardReadyToClaim"
               type="button"
               class="mobile-install-button"
               :disabled="appRewardClaiming || appRewardStatusLoading"
@@ -2029,7 +2068,17 @@ onUnmounted(() => {
               <span aria-hidden="true">✓</span>
             </button>
             <button
-              v-else
+              v-else-if="isPwaInstalled && walletSession?.token && !appRewardClaimed"
+              type="button"
+              class="mobile-install-button"
+              :disabled="appRewardStatusLoading"
+              @click="retryAppDownloadRewardStatus"
+            >
+              RETRY REWARD CHECK
+              <span aria-hidden="true">↻</span>
+            </button>
+            <button
+              v-else-if="!isPwaInstalled"
               type="button"
               class="mobile-install-button"
               :disabled="appRewardClaiming"
@@ -2231,20 +2280,17 @@ onUnmounted(() => {
       <h2 id="app-reward-title" v-else-if="appRewardClaimed">Reward already claimed</h2>
       <h2 id="app-reward-title" v-else>Congratulations, {{ walletSession?.username?.trim() || 'there' }}!</h2>
       <p v-if="appRewardClaimed && appRewardAddedPoints > 0">
-        {{ appRewardAddedPoints.toLocaleString() }} SHIBA Points were added to your existing points balance.
+        Congratulations! Your {{ appRewardPoints.toLocaleString() }}-point app reward is complete. {{ appRewardAddedPoints.toLocaleString() }} SHIBA Points were added to your existing balance.
       </p>
       <p v-else-if="appRewardClaimed">
         This account has already received its full {{ appRewardPoints.toLocaleString() }}-point app reward.
-      </p>
-      <p v-else-if="appRewardClaimAmount < appRewardPoints">
-        Your earlier app bonus counts toward the 20,000-point total. Claim the remaining points to complete your reward.
       </p>
       <p v-else>
         Your {{ appRewardPoints.toLocaleString() }}-point app reward is ready. Claim it to add the points to your current balance.
       </p>
       <div class="app-reward-points">
-        <strong>{{ (appRewardClaimed && appRewardAddedPoints > 0 ? appRewardAddedPoints : appRewardClaimed ? appRewardPoints : appRewardClaimAmount).toLocaleString() }}</strong>
-        <span>{{ appRewardClaimed && appRewardAddedPoints > 0 ? 'SHIBA POINTS ADDED' : appRewardClaimed ? 'SHIBA POINTS TOTAL' : 'SHIBA POINTS TO CLAIM' }}</span>
+        <strong>{{ appRewardPoints.toLocaleString() }}</strong>
+        <span>{{ appRewardClaimed ? 'APP REWARD AWARDED' : 'SHIBA POINTS REWARD' }}</span>
       </div>
       <p v-if="appRewardCurrentBalance !== null" class="app-reward-balance">
         {{ appRewardClaimed && appRewardAddedPoints > 0 ? 'New' : 'Current' }} points balance:

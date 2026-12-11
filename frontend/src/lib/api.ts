@@ -340,6 +340,7 @@ export type RewardsLeaderboardSort = 'points' | 'invites'
 export type RewardsLeaderboardPage = {
   leaders: RewardsLeaderboardEntry[]
   total: number
+  totalPointsHeld: number
   limit: number
   offset: number
 }
@@ -1293,14 +1294,21 @@ export async function claimAppDownloadReward(token: string): Promise<{
 export async function fetchRewardsLeaderboard(token: string, limit = 10, offset = 0, sort: RewardsLeaderboardSort = 'points'): Promise<RewardsLeaderboardPage> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset), sort })
   const response = await fetch(`${apiBaseUrl}/api/rewards/leaderboard?${params}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
-  const payload = await readApiResponse<{ leaders?: RewardsLeaderboardEntry[]; total?: number; limit?: number; offset?: number; error?: string }>(response, 'Could not load the points leaderboard.')
+  const payload = await readApiResponse<{ leaders?: RewardsLeaderboardEntry[]; total?: number; totalPointsHeld?: number; limit?: number; offset?: number; error?: string }>(response, 'Could not load the points leaderboard.')
   if (!response.ok || !Array.isArray(payload.leaders) || !payload.leaders.every((leader) =>
     leader && typeof leader.rank === 'number' && typeof leader.username === 'string'
       && typeof leader.points === 'number' && typeof leader.invitedCount === 'number',
-  ) || typeof payload.total !== 'number' || typeof payload.limit !== 'number' || typeof payload.offset !== 'number') {
+  ) || typeof payload.total !== 'number' || typeof payload.totalPointsHeld !== 'number'
+    || typeof payload.limit !== 'number' || typeof payload.offset !== 'number') {
     throw new Error(payload.error || 'Could not load the points leaderboard.')
   }
-  return { leaders: payload.leaders, total: payload.total, limit: payload.limit, offset: payload.offset }
+  return {
+    leaders: payload.leaders,
+    total: payload.total,
+    totalPointsHeld: payload.totalPointsHeld,
+    limit: payload.limit,
+    offset: payload.offset,
+  }
 }
 
 export async function claimDailyLoginReward(token: string): Promise<DailyLoginReward> {

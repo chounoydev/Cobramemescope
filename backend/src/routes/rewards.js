@@ -8,18 +8,25 @@ import { ensureUserProfileAvatarColumn } from '../services/userProfileAvatars.js
 
 const router = Router()
 const srcWithdrawLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
-const appDownloadRewardPoints = 20_000
+const appDownloadRewardPoints = 50_000
 
 async function getAppDownloadRewardStatus(identityKey) {
   await ensureRewardsTables()
   const result = await query(
     `SELECT
        COALESCE((SELECT amount FROM cobra_point_ledger WHERE reason_key = $1), 0)::BIGINT AS legacy_awarded,
-       COALESCE((SELECT amount FROM cobra_point_ledger WHERE reason_key = $2), 0)::BIGINT AS upgraded_awarded`,
-    [`app-download:${identityKey}`, `app-download-20k:${identityKey}`],
+       COALESCE((SELECT amount FROM cobra_point_ledger WHERE reason_key = $2), 0)::BIGINT AS previous_campaign_awarded,
+       COALESCE((SELECT amount FROM cobra_point_ledger WHERE reason_key = $3), 0)::BIGINT AS current_reward_awarded`,
+    [
+      `app-download:${identityKey}`,
+      `app-download-20k:${identityKey}`,
+      `app-download-50k:${identityKey}`,
+    ],
   )
-  const previouslyAwarded = Number(result.rows[0]?.legacy_awarded || 0) + Number(result.rows[0]?.upgraded_awarded || 0)
-  const claimAmount = Math.max(0, appDownloadRewardPoints - previouslyAwarded)
+  const previouslyAwarded = Number(result.rows[0]?.legacy_awarded || 0)
+    + Number(result.rows[0]?.previous_campaign_awarded || 0)
+  const currentRewardAwarded = Number(result.rows[0]?.current_reward_awarded || 0)
+  const claimAmount = Math.max(0, appDownloadRewardPoints - currentRewardAwarded)
   return {
     claimed: claimAmount === 0,
     rewardPoints: appDownloadRewardPoints,
@@ -110,8 +117,8 @@ router.post('/app-download/claim', requireAuth, async (request, response, next) 
     const reward = await awardCobraPoints(
       identityKey,
       status.claimAmount,
-      status.previouslyAwarded ? 'App download reward top-up' : 'App download bonus',
-      `app-download-20k:${identityKey}`,
+      'App install reward',
+      `app-download-50k:${identityKey}`,
     )
     if (!reward) {
       const latestStatus = await getAppDownloadRewardStatus(identityKey)
@@ -604,7 +611,8 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
          FROM scored
        )
        SELECT leaderboard.*,
-              (SELECT COUNT(*)::INTEGER FROM leaderboard) AS total_count
+              (SELECT COUNT(*)::INTEGER FROM leaderboard) AS total_count,
+              (SELECT COALESCE(SUM(points), 0)::BIGINT FROM leaderboard) AS total_points_held
        FROM leaderboard
        ORDER BY rank
        LIMIT $1 OFFSET $2`,
@@ -622,6 +630,7 @@ router.get('/leaderboard', requireAuth, async (request, response, next) => {
         invitedCount: Number(row.invited_count),
       })),
       total: Number(result.rows[0]?.total_count || 0),
+      totalPointsHeld: Number(result.rows[0]?.total_points_held || 0),
       limit,
       offset,
       sort,

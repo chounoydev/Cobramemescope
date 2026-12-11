@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchRewardsLeaderboard, publicProfileAvatarUrl, type RewardsLeaderboardEntry, type RewardsLeaderboardSort } from '../lib/api'
 import { makeProfileAvatar } from '../lib/profileAvatar'
 
@@ -8,11 +8,14 @@ const emit = defineEmits<{ openLogin: [] }>()
 
 const leaders = ref<RewardsLeaderboardEntry[]>([])
 const total = ref(0)
+const totalPointsHeld = ref(0)
 const offset = ref(0)
 const pageSize = 20
 const sort = ref<RewardsLeaderboardSort>('points')
 const loading = ref(false)
 const error = ref('')
+let refreshTimer: number | undefined
+let requestVersion = 0
 const podiumLeaders = computed(() => {
   if (offset.value !== 0) return []
   const leadersByRank = new Map(leaders.value.map((leader) => [leader.rank, leader]))
@@ -21,11 +24,13 @@ const podiumLeaders = computed(() => {
 })
 const tableLeaders = computed(() => offset.value === 0 ? leaders.value.slice(3) : leaders.value)
 
-async function load(resetOffset = false) {
+async function load(resetOffset = false, preserveCurrent = false) {
+  const currentRequest = ++requestVersion
   const token = props.token
   if (!token) {
     leaders.value = []
     total.value = 0
+    totalPointsHeld.value = 0
     offset.value = 0
     loading.value = false
     error.value = ''
@@ -34,19 +39,20 @@ async function load(resetOffset = false) {
 
   if (resetOffset) offset.value = 0
   const requestOffset = offset.value
-  leaders.value = []
+  if (!preserveCurrent) leaders.value = []
   loading.value = true
   error.value = ''
   try {
     const result = await fetchRewardsLeaderboard(token, pageSize, requestOffset, sort.value)
-    if (props.token !== token || offset.value !== requestOffset) return
+    if (currentRequest !== requestVersion || props.token !== token || offset.value !== requestOffset) return
     leaders.value = result.leaders
     total.value = result.total
+    totalPointsHeld.value = result.totalPointsHeld
   } catch (cause) {
-    if (props.token !== token || offset.value !== requestOffset) return
+    if (currentRequest !== requestVersion || props.token !== token || offset.value !== requestOffset) return
     error.value = cause instanceof Error ? cause.message : 'Could not load the leaderboard.'
   } finally {
-    if (props.token === token && offset.value === requestOffset) loading.value = false
+    if (currentRequest === requestVersion && props.token === token && offset.value === requestOffset) loading.value = false
   }
 }
 
@@ -62,7 +68,22 @@ function changeSort() {
   void load()
 }
 
-onMounted(() => load(true))
+function refreshAfterPointsUpdate() {
+  void load(false, true)
+}
+
+onMounted(() => {
+  void load(true)
+  window.addEventListener('cobra:points-updated', refreshAfterPointsUpdate)
+  refreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') refreshAfterPointsUpdate()
+  }, 30_000)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('cobra:points-updated', refreshAfterPointsUpdate)
+  if (refreshTimer !== undefined) window.clearInterval(refreshTimer)
+  requestVersion += 1
+})
 watch(() => props.token, () => load(true))
 </script>
 
@@ -72,7 +93,7 @@ watch(() => props.token, () => load(true))
       <div>
         <div class="leaderboard-eyebrow"><span></span> SHIBA RUG CHECKER COMMUNITY <b>/</b> LEADERBOARD</div>
         <h1>Community <em>leaderboard.</em></h1>
-        <p>Celebrating the members earning the most SHIBA RUG CHECKER points.</p>
+        <p>See members’ current SHIBA points balances and how they rank.</p>
       </div>
       <button v-if="token" type="button" class="leaderboard-refresh" :disabled="loading" @click="load()">
         {{ loading ? 'UPDATING…' : 'REFRESH BOARD' }} <span aria-hidden="true">↻</span>
@@ -89,9 +110,14 @@ watch(() => props.token, () => load(true))
     <template v-else>
       <div class="leaderboard-summary-grid">
         <article class="leaderboard-summary-card">
-          <span>MEMBERS ON THE BOARD</span>
+          <span>MEMBERS HOLDING POINTS</span>
           <strong>{{ total.toLocaleString() }}</strong>
-          <small>Members with SHIBA points</small>
+          <small>Members with a positive balance</small>
+        </article>
+        <article class="leaderboard-summary-card">
+          <span>POINTS CURRENTLY HELD</span>
+          <strong>{{ totalPointsHeld.toLocaleString() }}</strong>
+          <small>Combined current member balances</small>
         </article>
         <article class="leaderboard-summary-card leaderboard-coin-note">
           <img src="/rug-checker-inu-coin.png" alt="" />
@@ -129,7 +155,7 @@ watch(() => props.token, () => load(true))
           <label class="leaderboard-sort-control">
             <span>RANK BY</span>
             <select v-model="sort" :disabled="loading" aria-label="Rank leaderboard by" @change="changeSort">
-              <option value="points">Total points</option>
+              <option value="points">Current points</option>
               <option value="invites">Successful invites</option>
             </select>
           </label>
@@ -140,7 +166,7 @@ watch(() => props.token, () => load(true))
         <div v-else class="leaderboard-table-wrap">
           <table class="leaderboard-table">
             <thead>
-              <tr><th scope="col">RANK</th><th scope="col">MEMBER</th><th scope="col">SUCCESSFUL INVITES</th><th scope="col">SHIBA RUG CHECKER POINTS</th></tr>
+              <tr><th scope="col">RANK</th><th scope="col">MEMBER</th><th scope="col">SUCCESSFUL INVITES</th><th scope="col">CURRENT POINT BALANCE</th></tr>
             </thead>
             <tbody>
               <tr v-for="leader in tableLeaders" :key="leader.rank">
@@ -172,7 +198,7 @@ watch(() => props.token, () => load(true))
         </footer>
       </section>
 
-      <p class="leaderboard-footnote">Rankings reflect SHIBA RUG CHECKER points earned from community rewards and invites. $SRC coins are coming soon.</p>
+      <p class="leaderboard-footnote">Rankings use current SHIBA points balances, including rewards, game results, and points converted to $SRC. Only members with a positive balance are listed; $SRC holdings are not included.</p>
     </template>
   </section>
 </template>
@@ -188,7 +214,7 @@ watch(() => props.token, () => load(true))
 .leaderboard-page-header p { margin: 0; color: #91a0a4; }
 .leaderboard-refresh { min-height: 40px; padding: 0 14px; border: 1px solid rgba(143,240,177,.25); border-radius: 8px; background: rgba(143,240,177,.06); color: #a9f1c4; font: 700 .65rem 'DM Mono', monospace; letter-spacing: .06em; white-space: nowrap; cursor: pointer; }
 .leaderboard-refresh span { margin-left: 6px; font-size: 1rem; }
-.leaderboard-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.leaderboard-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .leaderboard-summary-card { display: grid; min-height: 128px; align-content: center; gap: 7px; padding: 18px; border: 1px solid rgba(174,195,199,.14); border-radius: 14px; background: linear-gradient(135deg, rgba(10,25,32,.98), rgba(7,18,19,.94)); }
 .leaderboard-summary-card > span, .leaderboard-coin-note > div > span { color: #87dba4; font: 700 .62rem 'DM Mono', monospace; letter-spacing: .1em; }
 .leaderboard-summary-card > strong { overflow: hidden; color: #f0f5f2; font-size: 1.5rem; text-overflow: ellipsis; white-space: nowrap; }
