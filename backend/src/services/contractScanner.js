@@ -405,6 +405,9 @@ export async function scanContract(input, { marketPairs, identityPairs } = {}) {
   const flaggedCount = checks.filter((check) => check.status === 'danger').length
   const cautionCount = checks.filter((check) => check.status === 'caution').length
   const unknownCount = checks.filter((check) => check.status === 'unknown').length
+  const imageUrl = [pair?.info?.imageUrl, securityData?.tokenMeta?.image]
+    .map((value) => typeof value === 'string' ? value.trim() : '')
+    .find(Boolean) || ''
 
   return {
     address,
@@ -412,6 +415,7 @@ export async function scanContract(input, { marketPairs, identityPairs } = {}) {
     token: {
       name: identityToken.name || 'Unknown token',
       symbol: identityToken.symbol || '—',
+      imageUrl,
     },
     market: pair ? {
       dex: pair.dexId || 'DEX',

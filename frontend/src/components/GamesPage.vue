@@ -32,11 +32,19 @@ const wheelSpinning = ref(false)
 const srcBalance = ref(0)
 const conversionAmount = ref(30)
 const reverseAmount = ref(1)
+const maxConvertiblePoints = computed(() => Number.isSafeInteger(totalPoints.value)
+  ? Math.floor(Math.max(totalPoints.value, 0) / 30) * 30
+  : 0)
+const maxConvertibleSrc = computed(() => {
+  const amount = Math.floor(Math.max(srcBalance.value, 0))
+  return Number.isSafeInteger(amount) ? amount : 0
+})
 const swapMode = ref<'points-to-src' | 'src-to-points'>('points-to-src')
 const converting = ref(false)
 const conversionNotice = ref('')
 const conversionError = ref('')
 const conversionRequestId = ref('')
+const conversionRequestSignature = ref('')
 const selectedGame = computed(() => games.value.find((game) => game.id === selectedGameId.value) || null)
 const selectedGameMeta = computed(() => gameCatalog.find((game) => game.id === selectedGameId.value) || gameCatalog[0] || {
   id: 'wheel',
@@ -145,6 +153,30 @@ function formatPoints(value: number) {
 
 function delay(milliseconds: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds))
+}
+
+function getConversionRequestId(direction: 'points-to-src' | 'src-to-points', amount: number) {
+  const signature = `${direction}:${amount}`
+  if (!conversionRequestId.value || conversionRequestSignature.value !== signature) {
+    conversionRequestId.value = crypto.randomUUID()
+    conversionRequestSignature.value = signature
+  }
+  return conversionRequestId.value
+}
+
+function clearConversionFeedback() {
+  conversionError.value = ''
+  conversionNotice.value = ''
+}
+
+function setMaxPoints() {
+  conversionAmount.value = maxConvertiblePoints.value
+  clearConversionFeedback()
+}
+
+function setMaxSrc() {
+  reverseAmount.value = maxConvertibleSrc.value
+  clearConversionFeedback()
 }
 
 function maxMultiplierFor(game: CobraGameConfig) {
@@ -263,15 +295,16 @@ async function convertPoints() {
     conversionError.value = `You need ${formatPoints(amount)} points for this conversion.`
     return
   }
-  if (!conversionRequestId.value) conversionRequestId.value = crypto.randomUUID()
+  const requestId = getConversionRequestId('points-to-src', amount)
   converting.value = true
   try {
-    const data = await convertPointsToSrc(token, amount, conversionRequestId.value)
+    const data = await convertPointsToSrc(token, amount, requestId)
     if (props.token !== token) return
     totalPoints.value = data.totalPoints
     srcBalance.value = data.srcBalance
     conversionNotice.value = `Converted ${formatPoints(data.convertedPoints)} points to ${formatPoints(data.convertedSrc)} $SRC.`
     conversionRequestId.value = ''
+    conversionRequestSignature.value = ''
     window.dispatchEvent(new Event('cobra:points-updated'))
   } catch (cause) {
     if (props.token === token) {
@@ -299,15 +332,16 @@ async function swapSrcForPoints() {
     conversionError.value = `You only have ${formatPoints(srcBalance.value)} $SRC available.`
     return
   }
-  if (!conversionRequestId.value) conversionRequestId.value = crypto.randomUUID()
+  const requestId = getConversionRequestId('src-to-points', amount)
   converting.value = true
   try {
-    const data = await reverseSrcToPoints(token, amount, conversionRequestId.value)
+    const data = await reverseSrcToPoints(token, amount, requestId)
     if (props.token !== token) return
     totalPoints.value = data.totalPoints
     srcBalance.value = data.srcBalance
     conversionNotice.value = `Swapped ${formatPoints(data.reversedSrc)} $SRC for ${formatPoints(data.convertedPoints)} points.`
     conversionRequestId.value = ''
+    conversionRequestSignature.value = ''
     window.dispatchEvent(new Event('cobra:points-updated'))
   } catch (cause) {
     if (props.token === token) {
@@ -422,7 +456,7 @@ async function play() {
         <form v-if="swapMode === 'points-to-src'" class="src-swap-form" @submit.prevent="convertPoints">
           <div class="src-swap-side">
             <label for="src-conversion-amount">YOU SELL</label>
-            <div class="src-swap-value"><input id="src-conversion-amount" v-model.number="conversionAmount" type="number" min="30" step="30" :disabled="converting" /><span class="coin-value"><img src="/shiba-rug-checker-points-coin.png" alt="" />POINTS</span></div>
+            <div class="src-swap-value"><input id="src-conversion-amount" v-model.number="conversionAmount" type="number" min="30" step="30" :disabled="converting" @input="clearConversionFeedback" /><button class="src-max-button" type="button" aria-label="Use maximum convertible points" :disabled="converting || maxConvertiblePoints < 30" @click="setMaxPoints">MAX</button><span class="coin-value"><img src="/shiba-rug-checker-points-coin.png" alt="" />POINTS</span></div>
             <small>Balance: {{ formatPoints(totalPoints) }}</small>
           </div>
           <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="swapMode = 'src-to-points'">⇅</button>
@@ -435,7 +469,7 @@ async function play() {
         <form v-else class="src-swap-form" @submit.prevent="swapSrcForPoints">
           <div class="src-swap-side">
             <label for="src-reverse-amount">YOU SELL</label>
-            <div class="src-swap-value"><input id="src-reverse-amount" v-model.number="reverseAmount" type="number" min="1" step="1" :disabled="converting" /><span class="coin-value"><img src="/rug-checker-inu-coin.png" alt="" />$SRC</span></div>
+            <div class="src-swap-value"><input id="src-reverse-amount" v-model.number="reverseAmount" type="number" min="1" step="1" :disabled="converting" @input="clearConversionFeedback" /><button class="src-max-button" type="button" aria-label="Use maximum whole $SRC balance" :disabled="converting || maxConvertibleSrc < 1" @click="setMaxSrc">MAX</button><span class="coin-value"><img src="/rug-checker-inu-coin.png" alt="" />$SRC</span></div>
             <small>Balance: {{ formatPoints(srcBalance) }}</small>
           </div>
           <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="swapMode = 'points-to-src'">⇅</button>
@@ -748,7 +782,11 @@ async function play() {
 .src-swap-side > label { color: #b6a98f; font: 800 7px 'DM Mono', monospace; letter-spacing: .08em; }
 .src-swap-side > small { color: #938aa1; font-size: 8px; }
 .src-swap-value { display: flex; min-height: 38px; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid #504665; border-radius: 9px; background: #171427; padding: 7px 8px; }
-.src-swap-value input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: #fff7e8; font: 800 14px 'DM Mono', monospace; }
+.src-swap-value input { width: 100%; min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: #fff7e8; font: 800 14px 'DM Mono', monospace; }
+.src-swap-value .src-max-button { flex: 0 0 auto; padding: 5px 6px; border: 1px solid #6b5b3e; border-radius: 6px; background: rgb(255 210 123 / 9%); color: #ffd27b; font: 900 7px 'DM Mono', monospace; cursor: pointer; }
+.src-swap-value .src-max-button:hover:not(:disabled) { background: rgb(255 210 123 / 18%); }
+.src-swap-value .src-max-button:focus-visible { outline: 2px solid #ffe0a2; outline-offset: 2px; }
+.src-swap-value .src-max-button:disabled { opacity: .5; cursor: not-allowed; }
 .src-swap-value > span { flex: 0 0 auto; color: #ddd5e8; font: 800 8px 'DM Mono', monospace; }
 .src-swap-value > span b { display: inline-grid; width: 20px; height: 20px; margin-right: 4px; place-items: center; border-radius: 50%; background: #d5ae55; color: #20182d; }
 .src-swap-value .coin-value { display: inline-flex; align-items: center; gap: 5px; }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import TokenLogo from './TokenLogo.vue'
 import type { TrendingMemecoin } from '../lib/api'
 import { formatCurrency } from '../lib/currency'
@@ -10,9 +10,10 @@ type SortKey = 'rank' | 'quality' | 'marketCap' | 'age' | 'change' | 'liquidity'
 const props = withDefaults(defineProps<{
   coins: TrendingMemecoin[]
   timeframe?: MarketTimeframe
+  showSecondsAge?: boolean
   watchlistKeys?: string[]
   liquidityChanges?: Record<string, { amount: number; percent: number } | null>
-}>(), { timeframe: 'h24' })
+}>(), { timeframe: 'h24', showSecondsAge: false })
 
 const emit = defineEmits<{
   scan: [address: string]
@@ -25,7 +26,29 @@ const copyMessage = ref('')
 const sortKey = ref<SortKey>('rank')
 const sortDescending = ref(true)
 const page = ref(1)
-const pageSize = ref(25)
+const pageSize = 25
+const ageNow = ref(Date.now())
+let ageClock: number | null = null
+
+function startAgeClock() {
+  if (ageClock !== null) return
+  ageClock = window.setInterval(() => { ageNow.value = Date.now() }, 1000)
+}
+
+function stopAgeClock() {
+  if (ageClock === null) return
+  window.clearInterval(ageClock)
+  ageClock = null
+}
+
+onMounted(() => {
+  if (props.showSecondsAge) startAgeClock()
+})
+onUnmounted(stopAgeClock)
+watch(() => props.showSecondsAge, (enabled) => {
+  if (enabled) startAgeClock()
+  else stopAgeClock()
+})
 
 function coinKey(coin: TrendingMemecoin) {
   return `${coin.chainId}:${coin.address}`
@@ -86,7 +109,17 @@ function formatActivity(value: number | null | undefined) {
   return value === null || value === undefined || !Number.isFinite(value) ? '—' : String(value)
 }
 
-function formatAge(hours: number | null) {
+function formatAge(coin: TrendingMemecoin) {
+  if (props.showSecondsAge && coin.pairCreatedAt !== null && coin.pairCreatedAt !== undefined) {
+    const totalSeconds = Math.max(0, Math.floor((ageNow.value - coin.pairCreatedAt) / 1000))
+    if (totalSeconds < 60) return `${totalSeconds}s`
+    const totalMinutes = Math.floor(totalSeconds / 60)
+    if (totalMinutes < 60) return `${totalMinutes}m ${totalSeconds % 60}s`
+    const totalHours = Math.floor(totalMinutes / 60)
+    if (totalHours < 24) return `${totalHours}h ${totalMinutes % 60}m`
+    return `${Math.floor(totalHours / 24)}d ${totalHours % 24}h`
+  }
+  const hours = coin.ageHours
   if (hours === null) return '—'
   if (hours < 1) return '<1h'
   if (hours < 48) return `${hours}h`
@@ -136,10 +169,10 @@ const sortedCoins = computed(() => {
   })
 })
 
-const pageCount = computed(() => Math.max(1, Math.ceil(sortedCoins.value.length / pageSize.value)))
+const pageCount = computed(() => Math.max(1, Math.ceil(sortedCoins.value.length / pageSize)))
 const pageRows = computed(() => sortedCoins.value
-  .slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
-  .map((coin, index) => ({ coin, rank: (page.value - 1) * pageSize.value + index + 1 })))
+  .slice((page.value - 1) * pageSize, page.value * pageSize)
+  .map((coin, index) => ({ coin, rank: (page.value - 1) * pageSize + index + 1 })))
 
 watch([() => props.coins, () => props.timeframe], () => {
   page.value = 1
@@ -148,10 +181,6 @@ watch([() => props.coins, () => props.timeframe], () => {
 
 watch(pageCount, (count) => {
   if (page.value > count) page.value = count
-})
-
-watch(pageSize, () => {
-  page.value = 1
 })
 
 function riskIcon(level: TrendingMemecoin['risk']['level']) {
@@ -165,7 +194,7 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
 <template>
   <div class="trending-table-wrap" role="region" aria-label="Market listings; swipe horizontally to view all metrics" tabindex="0">
     <div class="table-swipe-hint" aria-hidden="true"><span>←</span> SWIPE FOR LIQUIDITY, VOLUME &amp; RISK <span>→</span></div>
-    <div class="table-tools"><label>ROWS <select v-model.number="pageSize" aria-label="Rows per page"><option :value="10">10</option><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label><span>{{ sortedCoins.length ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedCoins.length)} of ${sortedCoins.length}` : '0 results' }}</span></div>
+    <div class="table-tools"><span>{{ sortedCoins.length ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedCoins.length)} of ${sortedCoins.length}` : '0 results' }}</span></div>
     <table class="trending-table">
       <thead>
         <tr>
@@ -189,7 +218,7 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
           <td><span class="chain-tag" :class="chainThemeClass(coin.chainId, coin.chain)">{{ coin.chain }}</span></td>
           <td><div class="quality-score" :class="qualityClass(coin)" :title="coin.qualityReasons?.join(' ') || 'Insufficient data to calculate a quality score.'"><strong>{{ coin.qualityScore == null ? '—' : coin.qualityScore.toFixed(0) }}</strong><small>{{ coin.qualityTier || 'INSUFFICIENT' }}</small></div></td>
           <td class="numeric-cell">{{ coin.marketCapUsd == null ? '—' : formatUsd(coin.marketCapUsd) }}</td>
-          <td class="numeric-cell">{{ formatAge(coin.ageHours) }}</td>
+          <td class="numeric-cell">{{ formatAge(coin) }}</td>
           <td class="move-cell" :class="movement(coin) !== null && movement(coin)! >= 0 ? 'move-up' : movement(coin) !== null ? 'move-down' : ''">{{ formatChange(movement(coin)) }}<small>{{ coin.momentumLabel }}<span v-if="coin.marketStatus && !coin.momentumLabel.includes(coin.marketStatus)"> · {{ coin.marketStatus }}</span></small></td>
           <td class="liquidity-cell" :class="coin.liquidityUsd !== null && coin.liquidityUsd < 10_000 ? 'low-liquidity' : ''">
             <strong>{{ formatUsd(coin.liquidityUsd) }}</strong>
@@ -224,11 +253,9 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
 .quality-early strong { color: #777e74; }
 .quality-insufficient strong { color: #8a9286; }
 .table-tools,.table-pagination { display: flex; min-height: 36px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 11px; border-bottom: 1px solid #e5e8e1; color: #81897d; font: 8px 'DM Mono', monospace; }
-.table-tools label { display: flex; align-items: center; gap: 7px; }
-.table-tools select { min-height: 25px; padding: 0 6px; border: 1px solid #dce0d7; background: #fff; color: #46513f; font: inherit; }
 .trending-table th button { display: inline-flex; align-items: center; gap: 3px; padding: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .trending-table th button:hover { color: #526d39; }
-.trending-table th button:focus-visible,.table-tools select:focus-visible,.table-pagination button:focus-visible { outline: 2px solid #8da64e; outline-offset: 2px; }
+.trending-table th button:focus-visible,.table-pagination button:focus-visible { outline: 2px solid #8da64e; outline-offset: 2px; }
 .table-pagination { min-height: 40px; border-top: 1px solid #e5e8e1; border-bottom: 0; }
 .table-pagination > span { min-height: 1em; color: #8b5a4b; }
 .table-pagination > div { display: flex; align-items: center; gap: 9px; }

@@ -31,6 +31,7 @@ export type TrendingMemecoin = {
   pairUrl: string
   dex: string
   ageHours: number | null
+  pairCreatedAt?: number | null
   priceUsd: number | null
   marketCapUsd?: number | null
   change5m?: number | null
@@ -432,7 +433,7 @@ export type ScanCheck = {
 export type ContractScan = {
   address: string
   chain: string
-  token: { name: string; symbol: string }
+  token: { name: string; symbol: string; imageUrl?: string }
   market: {
     dex: string
     url: string
@@ -510,12 +511,12 @@ async function readApiResponse<T extends { error?: string }>(response: Response,
   }
 }
 
-export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; excludedChange24h: number; stale: boolean }> {
+export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; excludedChange24h: number; stale: boolean; warnings: string[] }> {
   const response = await fetch(`${apiBaseUrl}/api/market/trending?limit=100`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(30_000),
   })
-  const payload = await readApiResponse<{ coins?: TrendingMemecoin[]; updatedAt?: string; windowDays?: number; refreshSeconds?: number; excludedChange24h?: number; stale?: boolean; error?: string }>(response, 'Could not load new market launches.')
+  const payload = await readApiResponse<{ coins?: TrendingMemecoin[]; updatedAt?: string; windowDays?: number; refreshSeconds?: number; excludedChange24h?: number; stale?: boolean; warnings?: string[]; error?: string }>(response, 'Could not load new market launches.')
   if (!response.ok || !Array.isArray(payload.coins)) throw new Error(payload.error || 'Could not load new market launches.')
   return {
     coins: payload.coins,
@@ -524,15 +525,16 @@ export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoi
     refreshSeconds: payload.refreshSeconds || 60,
     excludedChange24h: payload.excludedChange24h ?? -20,
     stale: payload.stale === true,
+    warnings: Array.isArray(payload.warnings) ? payload.warnings.filter((warning): warning is string => typeof warning === 'string') : [],
   }
 }
 
-export async function fetchNewPairs(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; stale: boolean }> {
-  const response = await fetch(`${apiBaseUrl}/api/market/trending/pairs?limit=100`, {
+export async function fetchNewPairs(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; stale: boolean; warnings: string[] }> {
+  const response = await fetch(`${apiBaseUrl}/api/market/trending/pairs?limit=200`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(30_000),
   })
-  const payload = await readApiResponse<{ coins?: TrendingMemecoin[]; updatedAt?: string; windowDays?: number; refreshSeconds?: number; stale?: boolean; error?: string }>(response, 'Could not load recently created pairs.')
+  const payload = await readApiResponse<{ coins?: TrendingMemecoin[]; updatedAt?: string; windowDays?: number; refreshSeconds?: number; stale?: boolean; warnings?: string[]; error?: string }>(response, 'Could not load recently created pairs.')
   if (!response.ok || !Array.isArray(payload.coins)) throw new Error(payload.error || 'Could not load recently created pairs.')
   return {
     coins: payload.coins,
@@ -540,6 +542,7 @@ export async function fetchNewPairs(): Promise<{ coins: TrendingMemecoin[]; upda
     windowDays: payload.windowDays || 30,
     refreshSeconds: payload.refreshSeconds || 30,
     stale: payload.stale === true,
+    warnings: Array.isArray(payload.warnings) ? payload.warnings.filter((warning): warning is string => typeof warning === 'string') : [],
   }
 }
 
@@ -1210,26 +1213,79 @@ export async function reverseSrcToPoints(token: string, srcAmount: number, reque
   }
 }
 
-export async function claimAppDownloadReward(token: string): Promise<{ awarded: number; alreadyClaimed: boolean; totalPoints: number }> {
+export type AppDownloadRewardStatus = {
+  claimed: boolean
+  rewardPoints: number
+  claimAmount: number
+  previouslyAwarded: number
+  totalPoints: number
+}
+
+export async function fetchAppDownloadRewardStatus(token: string): Promise<AppDownloadRewardStatus> {
+  const response = await fetch(`${apiBaseUrl}/api/rewards/app-download/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  const payload = await readApiResponse<Partial<AppDownloadRewardStatus> & { error?: string }>(
+    response,
+    'Could not load the app download reward status.',
+  )
+  if (
+    !response.ok
+    || typeof payload.claimed !== 'boolean'
+    || typeof payload.rewardPoints !== 'number' || !Number.isSafeInteger(payload.rewardPoints) || payload.rewardPoints < 0
+    || typeof payload.claimAmount !== 'number' || !Number.isSafeInteger(payload.claimAmount) || payload.claimAmount < 0
+    || typeof payload.previouslyAwarded !== 'number' || !Number.isSafeInteger(payload.previouslyAwarded) || payload.previouslyAwarded < 0
+    || typeof payload.totalPoints !== 'number' || !Number.isSafeInteger(payload.totalPoints) || payload.totalPoints < 0
+  ) {
+    throw new Error(payload.error || 'Could not load the app download reward status.')
+  }
+  return {
+    claimed: payload.claimed,
+    rewardPoints: payload.rewardPoints,
+    claimAmount: payload.claimAmount,
+    previouslyAwarded: payload.previouslyAwarded,
+    totalPoints: payload.totalPoints,
+  }
+}
+
+export async function claimAppDownloadReward(token: string): Promise<{
+  awarded: number
+  alreadyClaimed: boolean
+  rewardPoints: number
+  previouslyAwarded: number
+  totalPoints: number
+}> {
   const response = await fetch(`${apiBaseUrl}/api/rewards/app-download/claim`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   })
-  const payload = await readApiResponse<{ awarded?: number; alreadyClaimed?: boolean; totalPoints?: number; error?: string }>(
+  const payload = await readApiResponse<{
+    awarded?: number
+    alreadyClaimed?: boolean
+    rewardPoints?: number
+    previouslyAwarded?: number
+    totalPoints?: number
+    error?: string
+  }>(
     response,
     'Could not claim the app download reward.',
   )
   if (
     !response.ok
-    || typeof payload.awarded !== 'number'
+    || typeof payload.awarded !== 'number' || !Number.isSafeInteger(payload.awarded) || payload.awarded < 0
     || typeof payload.alreadyClaimed !== 'boolean'
-    || typeof payload.totalPoints !== 'number'
+    || typeof payload.rewardPoints !== 'number' || !Number.isSafeInteger(payload.rewardPoints) || payload.rewardPoints < 0
+    || typeof payload.previouslyAwarded !== 'number' || !Number.isSafeInteger(payload.previouslyAwarded) || payload.previouslyAwarded < 0
+    || typeof payload.totalPoints !== 'number' || !Number.isSafeInteger(payload.totalPoints) || payload.totalPoints < 0
   ) {
     throw new Error(payload.error || 'Could not claim the app download reward.')
   }
   return {
     awarded: payload.awarded,
     alreadyClaimed: payload.alreadyClaimed,
+    rewardPoints: payload.rewardPoints,
+    previouslyAwarded: payload.previouslyAwarded,
     totalPoints: payload.totalPoints,
   }
 }

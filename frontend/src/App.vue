@@ -21,12 +21,12 @@ import RewardsLeaderboardPage from './components/RewardsLeaderboardPage.vue'
 import PromoteToken from './components/PromoteToken.vue'
 import TrendingTable from './components/TrendingTable.vue'
 import WalletButton from './components/WalletButton.vue'
-import { claimAppDownloadReward, fetchAdminAccess, fetchContractScan, fetchDonorDashboard, fetchLandingEvents, fetchMarket, fetchNewPairs, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type LandingEvent, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
+import { claimAppDownloadReward, fetchAdminAccess, fetchAppDownloadRewardStatus, fetchContractScan, fetchDonorDashboard, fetchLandingEvents, fetchMarket, fetchNewPairs, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type LandingEvent, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
 import { formatCurrency } from './lib/currency'
 
 type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'games' | 'leaderboard' | 'promote'
 type AdminSection = 'content' | 'donors' | 'chat'
-type WalletSession = { address: string; token: string } | null
+type WalletSession = { address: string; token: string; username?: string } | null
 type AndroidAppUpdate = { versionName: string; versionCode: number; downloadUrl: string }
 type MarketTimeframe = 'm5' | 'h1' | 'h6' | 'h24'
 type MarketFilterValue = string | number
@@ -374,7 +374,16 @@ const currentSlide = ref(0)
 const announcementTouchStartX = ref<number | null>(null)
 const installPrompt = ref<InstallPromptEvent | null>(null)
 const installMessage = ref('')
+const appRewardPoints = ref(20_000)
+const appRewardClaimAmount = ref(20_000)
+const appRewardClaimed = ref(false)
+const appRewardStatusLoading = ref(false)
 const appRewardClaiming = ref(false)
+const appRewardReadyToClaim = ref(Capacitor.isNativePlatform())
+const appRewardDialogOpen = ref(false)
+const appRewardAddedPoints = ref(0)
+const appRewardCurrentBalance = ref<number | null>(null)
+const appRewardDialogError = ref('')
 const androidAppUpdate = ref<AndroidAppUpdate | null>(null)
 const androidAppUpdateError = ref('')
 const checkingAndroidUpdate = ref(false)
@@ -416,10 +425,13 @@ const selectedMarketCoin = ref<TrendingMemecoin | null>(null)
 const selectedListedCoin = ref<Coin | null>(null)
 const trendingLoading = ref(false)
 const trendingError = ref('')
+const trendingWarning = ref('')
 const trendingLoaded = ref(cachedTrendingFeed !== null)
 const trendingUpdatedAt = ref(cachedTrendingFeed?.updatedAt ?? new Date())
 const newPairsLoading = ref(false)
 const newPairsError = ref('')
+const newPairsWarning = ref('')
+const newPairsQualityOnly = ref(false)
 const newPairsLoaded = ref(false)
 const newPairsUpdatedAt = ref<Date | null>(null)
 const trendingSearchQuery = ref('')
@@ -525,6 +537,7 @@ const chainFilteredTrendingCoins = computed(() => selectedTrendingChain.value ==
 const marketFeedCoins = computed(() => trendingMode.value === 'new' ? newPairCoins.value : trendingCoins.value)
 const marketFeedLoading = computed(() => trendingMode.value === 'new' ? newPairsLoading.value : trendingLoading.value)
 const marketFeedError = computed(() => trendingMode.value === 'new' ? newPairsError.value : trendingError.value)
+const marketFeedWarning = computed(() => trendingMode.value === 'new' ? newPairsWarning.value : trendingWarning.value)
 const marketFeedUpdatedAt = computed(() => trendingMode.value === 'new' ? newPairsUpdatedAt.value : trendingUpdatedAt.value)
 const marketFeedLoaded = computed(() => trendingMode.value === 'new' ? newPairsLoaded.value : trendingLoaded.value)
 const activeLiquidityChanges = computed(() => trendingMode.value === 'new' ? newPairLiquidityChanges.value : liquidityChanges.value)
@@ -571,6 +584,7 @@ function resetMarketFilters() {
   }
   marketFilterDraft.value = { ...emptyFilters }
   appliedMarketFilters.value = { ...emptyFilters }
+  newPairsQualityOnly.value = false
 }
 
 function formatMarketTotal(value: number | null) {
@@ -581,10 +595,12 @@ const marketFeedIsFresh = computed(() => marketFeedCoins.value.length > 0
   && !marketFeedError.value
   && marketFeedUpdatedAt.value !== null
   && notificationNow.value - marketFeedUpdatedAt.value.getTime() < 90_000)
-const marketFeedStatus = computed(() => marketFeedIsFresh.value ? 'LIVE' : marketFeedCoins.value.length ? 'STALE' : 'FEED')
+const marketFeedStatus = computed(() => marketFeedWarning.value && marketFeedCoins.value.length
+  ? 'PARTIAL'
+  : marketFeedIsFresh.value ? 'LIVE' : marketFeedCoins.value.length ? 'STALE' : 'FEED')
 const activeMarketFilterCount = computed(() => Object.entries(appliedMarketFilters.value)
   .filter(([key, value]) => key === 'risk' ? value !== 'all' : value !== '')
-  .length)
+  .length + (trendingMode.value === 'new' && newPairsQualityOnly.value ? 1 : 0))
 const activeMarketFilterLabels = computed(() => {
   const filters = appliedMarketFilters.value
   const labels = [
@@ -596,9 +612,21 @@ const activeMarketFilterLabels = computed(() => {
     filters.maxAgeDays !== '' && `Age ≤ ${filters.maxAgeDays}d`,
     filters.minQuality !== '' && `Quality ≥ ${filters.minQuality}`,
     filters.risk !== 'all' && `Risk: ${filters.risk}`,
+    trendingMode.value === 'new' && newPairsQualityOnly.value && 'Quality picks',
   ]
   return labels.filter((label): label is string => Boolean(label))
 })
+function isMarketQualityPick(coin: TrendingMemecoin) {
+  return coin.qualityScore !== null
+    && coin.qualityScore !== undefined
+    && coin.qualityScore >= 55
+    && coin.liquidityUsd !== null
+    && coin.liquidityUsd >= 5_000
+    && coin.volume24h !== null
+    && coin.volume24h >= 1_000
+    && (coin.risk.level === 'clear' || coin.risk.level === 'caution')
+}
+const newPairQualityPickCount = computed(() => newPairCoins.value.filter(isMarketQualityPick).length)
 const discoveryBaseCoins = computed(() => {
   const search = trendingSearchQuery.value.trim().toLowerCase()
   const minMarketCap = filterNumber(appliedMarketFilters.value.minMarketCap)
@@ -609,6 +637,7 @@ const discoveryBaseCoins = computed(() => {
   const maxAgeDays = filterNumber(appliedMarketFilters.value.maxAgeDays)
   const minQuality = filterNumber(appliedMarketFilters.value.minQuality)
   return chainFilteredTrendingCoins.value.filter((coin) => {
+    if (trendingMode.value === 'new' && newPairsQualityOnly.value && !isMarketQualityPick(coin)) return false
     const matchesSearch = (
     !search || `${coin.name} ${coin.symbol} ${coin.address}`.toLowerCase().includes(search)
     )
@@ -633,14 +662,18 @@ const visibleTrendingCoins = computed(() => {
   return discoveryBaseCoins.value
 })
 const sortedTrendingCoins = computed(() => [...visibleTrendingCoins.value].sort((a, b) => {
+  if (trendingMode.value === 'new') return (b.pairCreatedAt ?? 0) - (a.pairCreatedAt ?? 0)
   const aMovement = marketMovement(a)
   const bMovement = marketMovement(b)
-  if (aMovement === null && bMovement !== null) return 1
-  if (aMovement !== null && bMovement === null) return -1
-  if (aMovement !== null && bMovement !== null && aMovement !== bMovement) return bMovement - aMovement
-  return (b.qualityScore ?? -1) - (a.qualityScore ?? -1) || a.rank - b.rank
+  const movementOrder = aMovement === null
+    ? bMovement === null ? 0 : 1
+    : bMovement === null ? -1 : bMovement - aMovement
+  const qualityOrder = (b.qualityScore ?? -1) - (a.qualityScore ?? -1)
+  if (trendingMode.value === 'fast') return movementOrder || qualityOrder || a.rank - b.rank
+  if (trendingMode.value === 'boosted') return b.boostAmount - a.boostAmount || qualityOrder || movementOrder || a.rank - b.rank
+  return qualityOrder || movementOrder || a.rank - b.rank
 }))
-const displayedTrendingCoins = computed(() => sortedTrendingCoins.value.slice(0, 100))
+const displayedTrendingCoins = computed(() => sortedTrendingCoins.value.slice(0, 200))
 const unreadNotificationCount = computed(() => watchlistAlerts.value.filter((alert) => !alert.read).length + donationNotifications.value.filter((notification) => !notification.read).length)
 const tickerTrendingCoins = computed(() => {
   const seen = new Set<string>()
@@ -790,12 +823,14 @@ async function loadTrending() {
   if (trendingLoading.value) return
   trendingLoading.value = true
   trendingError.value = ''
+  trendingWarning.value = ''
   try {
     const result = await fetchTrendingMemecoins()
     liquidityChanges.value = calculateLiquidityChanges(trendingCoins.value, result.coins)
     trendingCoins.value = result.coins
     trendingUpdatedAt.value = new Date(result.updatedAt)
     trendingLoaded.value = true
+    trendingWarning.value = result.warnings.join(' ')
     cacheTrendingFeed(result.coins, result.updatedAt)
     if (result.stale) {
       trendingError.value = 'The live feed is temporarily unavailable. Showing the last successful market update.'
@@ -812,12 +847,14 @@ async function loadNewPairs() {
   if (newPairsLoading.value) return
   newPairsLoading.value = true
   newPairsError.value = ''
+  newPairsWarning.value = ''
   try {
     const result = await fetchNewPairs()
     newPairLiquidityChanges.value = calculateLiquidityChanges(newPairCoins.value, result.coins)
     newPairCoins.value = result.coins
     newPairsUpdatedAt.value = new Date(result.updatedAt)
     newPairsLoaded.value = true
+    newPairsWarning.value = result.warnings.join(' ')
     if (result.stale) newPairsError.value = 'The live new-pair feed is temporarily unavailable. Showing the last successful update.'
   } catch (error) {
     newPairsError.value = error instanceof Error ? error.message : 'Could not load recently created pairs.'
@@ -1168,16 +1205,20 @@ function handleWalletSession(session: WalletSession) {
   adminRole.value = null
   adminAccessError.value = ''
   if (!session) {
+    resetAppDownloadRewardState()
     halloweenMessageVisible.value = false
     donorDashboard.value = null
     return
   }
+  resetAppDownloadRewardState()
+  void loadAppDownloadRewardStatus(session.token)
   void loadAdminAccess(session)
 }
 
 function handleWalletBanned(reason: string) {
   bannedUser.value = { reason: reason || 'This account is banned.' }
   walletSession.value = null
+  resetAppDownloadRewardState()
   adminRole.value = null
   adminAccessError.value = ''
   donorDashboard.value = null
@@ -1185,6 +1226,7 @@ function handleWalletBanned(reason: string) {
 }
 
 function handleWalletSignedOut() {
+  resetAppDownloadRewardState()
   bannedUser.value = null
   if (isAdminPortal.value) navigateToPublicSite()
 }
@@ -1197,6 +1239,7 @@ function handleBannedSignOut() {
   }
   bannedUser.value = null
   walletSession.value = null
+  resetAppDownloadRewardState()
   adminRole.value = null
   adminAccessError.value = ''
   donorDashboard.value = null
@@ -1205,6 +1248,7 @@ function handleBannedSignOut() {
 
 function handleAccountDeleted() {
   favorites.value = []
+  resetAppDownloadRewardState()
   savedTrendingCoins.value = []
   watchlistAlerts.value = []
   donationNotifications.value = []
@@ -1269,34 +1313,110 @@ function captureInstallPrompt(event: Event) {
   installPrompt.value = event as InstallPromptEvent
 }
 
-function markPwaInstalled() {
-  isPwaInstalled.value = true
-  installPrompt.value = null
-  void claimAppDownloadBonus('SHIBA RUG CHECKER is installed and ready on this device.')
+function resetAppDownloadRewardState() {
+  appRewardPoints.value = 20_000
+  appRewardClaimAmount.value = 20_000
+  appRewardClaimed.value = false
+  appRewardStatusLoading.value = false
+  appRewardClaiming.value = false
+  appRewardDialogOpen.value = false
+  appRewardAddedPoints.value = 0
+  appRewardCurrentBalance.value = null
+  appRewardDialogError.value = ''
+  installMessage.value = ''
 }
 
-async function claimAppDownloadBonus(actionMessage: string) {
-  const token = walletSession.value?.token
-  if (!token) {
-    installMessage.value = `${actionMessage} Sign in to claim the one-time 300-point bonus.`
+async function loadAppDownloadRewardStatus(token: string) {
+  appRewardStatusLoading.value = true
+  try {
+    const status = await fetchAppDownloadRewardStatus(token)
+    if (walletSession.value?.token !== token) return
+    appRewardPoints.value = status.rewardPoints
+    appRewardClaimAmount.value = status.claimAmount
+    appRewardClaimed.value = status.claimed
+    appRewardCurrentBalance.value = status.totalPoints
+    if (status.claimed) {
+      appRewardReadyToClaim.value = false
+      appRewardDialogOpen.value = false
+      installMessage.value = `This account has already claimed its ${status.rewardPoints.toLocaleString()}-point app reward.`
+    } else if (status.previouslyAwarded > 0) {
+      appRewardReadyToClaim.value = true
+      installMessage.value = `You previously received ${status.previouslyAwarded.toLocaleString()} app reward points. Claim ${status.claimAmount.toLocaleString()} more to reach ${status.rewardPoints.toLocaleString()} total.`
+    }
+    if (!status.claimed && (appRewardReadyToClaim.value || isPwaInstalled.value)) {
+      appRewardReadyToClaim.value = true
+      appRewardDialogOpen.value = true
+    }
+  } catch (error) {
+    if (walletSession.value?.token !== token) return
+    const reason = error instanceof Error ? error.message : 'The reward status could not be loaded.'
+    installMessage.value = `Could not check your app reward status: ${reason}`
+  } finally {
+    if (walletSession.value?.token === token) appRewardStatusLoading.value = false
+  }
+}
+
+function markPwaInstalled() {
+  isPwaInstalled.value = true
+  appRewardReadyToClaim.value = true
+  installPrompt.value = null
+  if (!appRewardClaimed.value) {
+    appRewardDialogOpen.value = true
+    installMessage.value = 'App installation detected. Claim your one-time SHIBA Points reward in the confirmation.'
+  }
+}
+
+function openAppDownloadRewardClaim() {
+  appRewardReadyToClaim.value = true
+  appRewardDialogError.value = ''
+  appRewardDialogOpen.value = true
+}
+
+async function claimAppDownloadBonus() {
+  if (!appRewardReadyToClaim.value && !isPwaInstalled.value) {
+    appRewardDialogError.value = 'Start the app download or install first, then claim your reward.'
+    appRewardDialogOpen.value = true
     return
   }
-  if (appRewardClaiming.value) return
+  const token = walletSession.value?.token
+  if (!token) {
+    appRewardDialogOpen.value = false
+    installMessage.value = 'Sign in to claim your one-time SHIBA Points app reward.'
+    openAccountLogin()
+    return
+  }
+  if (appRewardClaiming.value || appRewardStatusLoading.value) return
 
   appRewardClaiming.value = true
   try {
     const reward = await claimAppDownloadReward(token)
     if (walletSession.value?.token !== token) return
-    installMessage.value = reward.alreadyClaimed
-      ? `${actionMessage} This account already received the bonus. Current total: ${reward.totalPoints.toLocaleString()} points.`
-      : `${actionMessage} 300 SHIBA points added. Current total: ${reward.totalPoints.toLocaleString()} points.`
-    window.dispatchEvent(new Event('cobra:points-updated'))
+    appRewardPoints.value = reward.rewardPoints
+    appRewardClaimAmount.value = 0
+    appRewardClaimed.value = true
+    appRewardReadyToClaim.value = false
+    appRewardAddedPoints.value = reward.awarded
+    appRewardCurrentBalance.value = reward.totalPoints
+    appRewardDialogError.value = ''
+    appRewardDialogOpen.value = true
+    const username = walletSession.value?.username?.trim()
+    const greeting = username ? `Congratulations, ${username}!` : 'Congratulations!'
+    if (reward.alreadyClaimed) {
+      installMessage.value = `This account has already received its full ${reward.rewardPoints.toLocaleString()}-point app reward. Current SHIBA points balance: ${reward.totalPoints.toLocaleString()}.`
+    } else if (reward.previouslyAwarded > 0) {
+      installMessage.value = `${greeting} Your app reward now totals ${reward.rewardPoints.toLocaleString()} SHIBA Points; ${reward.awarded.toLocaleString()} points were added. Current balance: ${reward.totalPoints.toLocaleString()} SHIBA Points.`
+    } else {
+      installMessage.value = `${greeting} You have received ${reward.awarded.toLocaleString()} SHIBA Points! Current balance: ${reward.totalPoints.toLocaleString()} SHIBA Points.`
+    }
+    if (reward.awarded > 0) window.dispatchEvent(new Event('cobra:points-updated'))
   } catch (error) {
     if (walletSession.value?.token !== token) return
     const reason = error instanceof Error ? error.message : 'The reward could not be recorded.'
-    installMessage.value = `${actionMessage} The bonus could not be recorded: ${reason}`
+    appRewardDialogError.value = reason
+    appRewardDialogOpen.value = true
+    installMessage.value = `Your app reward could not be claimed: ${reason}`
   } finally {
-    appRewardClaiming.value = false
+    if (walletSession.value?.token === token) appRewardClaiming.value = false
   }
 }
 
@@ -1370,56 +1490,51 @@ async function openAndroidAppUpdate() {
 
 async function installMemeScopeApp() {
   installMessage.value = ''
-  if (!walletSession.value?.token) {
-    installMessage.value = 'Sign in first to receive the one-time 300-point app bonus.'
-    openAccountLogin()
-    return
-  }
-
   if (isPwaInstalled.value) {
-    void claimAppDownloadBonus('SHIBA RUG CHECKER is already installed on this device.')
+    openAppDownloadRewardClaim()
+    installMessage.value = 'SHIBA RUG CHECKER is installed. Your reward confirmation is ready.'
     return
   }
 
-  if (!isIosDevice) {
-    downloadAndroidApp()
-    return
-  }
-
-  if (!installPrompt.value) {
-    installMessage.value = isIosDevice
-      ? 'In Safari, tap Share, then choose “Add to Home Screen.”'
-      : isAndroidDevice
-        ? 'In Chrome, open the ⋮ menu and choose “Install app” or “Add to Home screen.”'
-        : 'Use your browser’s install icon or menu to add SHIBA RUG CHECKER to your device.'
-    return
-  }
-
-  try {
-    const prompt = installPrompt.value
-    await prompt.prompt()
-    const choice = await prompt.userChoice
-    installPrompt.value = null
-    installMessage.value = choice.outcome === 'accepted'
-      ? 'Installation started. Follow the confirmation on your device.'
-      : 'Installation was cancelled. You can install later from Chrome’s menu.'
-    if (choice.outcome === 'accepted') {
-      void claimAppDownloadBonus('Installation started successfully.')
+  if (installPrompt.value) {
+    try {
+      const prompt = installPrompt.value
+      await prompt.prompt()
+      const choice = await prompt.userChoice
+      installPrompt.value = null
+      installMessage.value = choice.outcome === 'accepted'
+        ? 'Installation started. Your reward confirmation is ready; sign in if prompted, then claim your SHIBA Points.'
+        : 'Installation was cancelled. You can install later from your browser’s menu.'
+      if (choice.outcome === 'accepted') {
+        appRewardReadyToClaim.value = true
+        openAppDownloadRewardClaim()
+      }
+    } catch (error) {
+      console.error('SHIBA RUG CHECKER install prompt failed:', error)
+      installMessage.value = 'The install prompt could not open. Use your browser’s install icon or menu to add SHIBA RUG CHECKER.'
     }
-  } catch (error) {
-    console.error('SHIBA RUG CHECKER install prompt failed:', error)
-    installMessage.value = 'The install prompt could not open. Use Chrome’s ⋮ menu and choose “Install app.”'
+    return
+  }
+
+  if (isAndroidDevice) {
+    downloadAndroidApp()
+  } else if (isIosDevice) {
+    installMessage.value = 'In Safari, tap Share, then choose “Add to Home Screen.” Open the installed app to claim your reward.'
+  } else {
+    installMessage.value = 'Use your browser’s install icon or menu to add SHIBA RUG CHECKER, then open the installed app to claim your reward.'
   }
 }
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.14.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.14.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.17.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.17.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
-  void claimAppDownloadBonus('Android download started. Open the APK, allow installation from your browser if prompted, then launch SHIBA RUG CHECKER.')
+  appRewardReadyToClaim.value = true
+  if (!appRewardClaimed.value) openAppDownloadRewardClaim()
+  installMessage.value = 'APK download started. Sign in if prompted, then claim your SHIBA Points in the confirmation.'
 }
 
 onMounted(() => {
@@ -1604,7 +1719,7 @@ onUnmounted(() => {
         <div class="scanner-top-actions">
           <div class="feed-state">
             <span :class="marketFeedStatus === 'LIVE' ? 'feed-live' : 'feed-sample'"></span>
-            {{ marketFeedStatus === 'LIVE' ? (trendingMode === 'new' ? 'NEW PAIRS LIVE' : 'FRESH FEED LIVE') : marketFeedLoading ? 'FINDING PAIRS' : marketFeedStatus === 'STALE' ? 'FEED STALE' : 'FRESH FEED OFFLINE' }}
+            {{ marketFeedStatus === 'LIVE' ? (trendingMode === 'new' ? 'NEW PAIRS LIVE' : 'FRESH FEED LIVE') : marketFeedLoading ? 'FINDING PAIRS' : marketFeedStatus === 'PARTIAL' ? 'FEED PARTIAL' : marketFeedStatus === 'STALE' ? 'FEED STALE' : 'FRESH FEED OFFLINE' }}
           </div>
           <div class="watchlist-notifications">
             <button class="notification-trigger" type="button" :aria-expanded="notificationsOpen" aria-label="Notifications" @click="primeNotificationAudio(); notificationsOpen = !notificationsOpen"><Bell :size="17" :stroke-width="1.8" /><i v-if="unreadNotificationCount">{{ unreadNotificationCount }}</i></button>
@@ -1756,7 +1871,7 @@ onUnmounted(() => {
             <article>
               <span>03</span>
               <strong>Watchlists &amp; Tracking</strong>
-              <p>Save promising pairs, review them in one place, and keep an eye on changing market conditions without losing your research trail.</p>
+              <p>Save pairs you want to monitor, review them in one place, and keep an eye on changing market conditions without losing your research trail.</p>
               <button type="button" @click="activePage = 'watchlist'">VIEW WATCHLIST <b>↗</b></button>
             </article>
             <article>
@@ -1764,6 +1879,78 @@ onUnmounted(() => {
               <strong>Cross-Chain Intelligence</strong>
               <p>Compare Solana, EVM, and other supported ecosystems through a consistent interface built to surface relevant on-chain context.</p>
               <button type="button" @click="activePage = 'markets'">EXPLORE CHAINS <b>↗</b></button>
+            </article>
+          </div>
+        </section>
+
+        <section class="landing-platform" aria-labelledby="landing-how-title">
+          <div class="landing-section-heading">
+            <div>
+              <div class="scan-eyebrow"><span></span> HOW THE SYSTEM WORKS</div>
+              <h2 id="landing-how-title">What is SHIBA RUG CHECKER?</h2>
+            </div>
+            <p>It is a memecoin research and tracking desk—not an exchange. Explore provider-surfaced markets, review available risk signals, follow pairs, and take part in optional community features. The information can help guide your own research, but it cannot guarantee a token is safe or predict what happens next.</p>
+          </div>
+          <div class="landing-feature-grid landing-how-grid">
+            <article>
+              <span>01</span>
+              <strong>MemeScope Market Tracking</strong>
+              <p>Market Tape surfaces new and active DEX pairs from supported data providers. Compare pool age, price movement, liquidity, volume, and activity, then save pairs to your watchlist. Provider coverage may be incomplete or delayed.</p>
+              <button type="button" @click="activePage = 'markets'">EXPLORE MARKET TAPE <b>↗</b></button>
+            </article>
+            <article>
+              <span>02</span>
+              <strong>Review Risk Signals</strong>
+              <p>The scanner checks available token controls, holder concentration, liquidity, tax signals, and provider findings. A “Review Clear” result only means the checks that ran found no listed warning; it is not a safety certification.</p>
+              <button type="button" @click="goToScanner">OPEN THE SCANNER <b>↗</b></button>
+            </article>
+            <article>
+              <span>03</span>
+              <strong>Tasks &amp; SHIBA Points</strong>
+              <p>Points are in-app reward units, not cash or SOL. Earn them through daily login (50–100 points across a 100-day streak), eligible community missions, successful invites (1,000 points for a new signup), and the one-time app-install reward where eligible. Some missions need proof and admin review. Check the app for current reward and redemption terms.</p>
+              <button type="button" @click="openTaskCenter">VIEW TASKS &amp; REWARDS <b>↗</b></button>
+            </article>
+            <article>
+              <span>04</span>
+              <strong>Optional Points Arcade</strong>
+              <p>Play wheel, dice, slots, scratch cards, or cards using a points wager. A play may return points or lose the wager; outcomes are not guaranteed, and game odds, wager limits, and prize-pool limits apply.</p>
+              <button type="button" @click="activePage = 'games'">EXPLORE THE ARCADE <b>↗</b></button>
+            </article>
+          </div>
+        </section>
+
+        <section class="landing-platform" aria-labelledby="landing-access-title">
+          <div class="landing-section-heading">
+            <div>
+              <div class="scan-eyebrow"><span></span> FOR PEOPLE AND PROJECTS IN THE MARKET</div>
+              <h2 id="landing-access-title">Built for access, clarity, and trust.</h2>
+            </div>
+            <p>SHIBA RUG CHECKER brings project visibility and independent research into one workspace. Paid placements are disclosed, prices are presented with context, and no market signal or product feature promises a financial outcome.</p>
+          </div>
+          <div class="landing-feature-grid landing-how-grid">
+            <article>
+              <span>01</span>
+              <strong>Promote a Solana Token</strong>
+              <p>Project teams can submit token details and choose a 21-, 42-, 63-, 84-, or 365-day Market Tape placement. The base is $10 per 21 days, payable on Solana in SOL, USDT, or USDC. SOL pricing uses a live reference rate when the order is created. A promoted badge confirms payment—not project verification or a safety endorsement. Paid placement cannot guarantee attention, trading activity, price performance, or returns.</p>
+              <button type="button" @click="activePage = 'promote'">PROMOTE A TOKEN <b>↗</b></button>
+            </article>
+            <article>
+              <span>02</span>
+              <strong>Choose a Display Currency</strong>
+              <p>In Account → Settings, choose a country to set your preferred currency; the choice is saved in this browser. Market values are converted from USD using reference exchange rates, with the update date and refresh option shown in settings. This changes presentation only—not on-chain prices, wallet holdings, payment amounts, or transaction settlement.</p>
+              <button type="button" @click="activePage = 'markets'">VIEW MARKET VALUES <b>↗</b></button>
+            </article>
+            <article>
+              <span>03</span>
+              <strong>Use the Mobile App</strong>
+              <p>Install the responsive research desk, then sign in and claim a one-time reward of up to 20,000 in-app SHIBA Points. Accounts that claimed the earlier 300-point bonus can claim only the remainder. These points are not cash or on-chain $SRC. Follow markets and watchlists from mobile; wallet actions still require your approval.</p>
+              <button type="button" @click="installMemeScopeApp">INSTALL OR OPEN APP <b>↗</b></button>
+            </article>
+            <article>
+              <span>04</span>
+              <strong>Your Wallet Stays Yours</strong>
+              <p>The platform does not accept deposits, custody assets, or trade on your behalf. A connected wallet can display its SOL balance and detected memecoin holdings. Any optional transaction must be initiated by you and approved in your wallet.</p>
+              <button type="button" @click="openAccountLogin">CONNECT TO VIEW WALLET <b>↗</b></button>
             </article>
           </div>
         </section>
@@ -1820,10 +2007,36 @@ onUnmounted(() => {
           <div class="mobile-install-copy">
             <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ON MOBILE</div>
             <h2 id="mobile-install-title">Your risk desk, in your pocket.</h2>
-            <p>Sign in, then download or install SHIBA RUG CHECKER to earn a one-time 300-point bonus.</p>
-            <button type="button" class="mobile-install-button" :disabled="appRewardClaiming" @click="installMemeScopeApp">
-              {{ isPwaInstalled ? 'CLAIM APP DOWNLOAD BONUS' : 'INSTALL APP · EARN 300 POINTS' }}
-              <span aria-hidden="true">{{ isPwaInstalled ? '✓' : '↓' }}</span>
+            <p>Download or install SHIBA RUG CHECKER, then claim up to {{ appRewardPoints.toLocaleString() }} in-app SHIBA Points. Claimed points are added to your existing balance. Earlier 300-point claimants can claim the remainder to reach 20,000 total; points are not cash or on-chain $SRC.</p>
+            <button
+              v-if="appRewardClaimed"
+              type="button"
+              class="mobile-install-button"
+              disabled
+              aria-label="App download reward claimed"
+            >
+              REWARD CLAIMED · {{ appRewardPoints.toLocaleString() }} POINTS
+              <span aria-hidden="true">✓</span>
+            </button>
+            <button
+              v-else-if="isPwaInstalled || appRewardReadyToClaim"
+              type="button"
+              class="mobile-install-button"
+              :disabled="appRewardClaiming || appRewardStatusLoading"
+              @click="openAppDownloadRewardClaim"
+            >
+              {{ appRewardStatusLoading ? 'CHECKING REWARD…' : `CLAIM ${appRewardClaimAmount.toLocaleString()} POINTS` }}
+              <span aria-hidden="true">✓</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="mobile-install-button"
+              :disabled="appRewardClaiming"
+              @click="installMemeScopeApp"
+            >
+              INSTALL APP · EARN {{ appRewardPoints.toLocaleString() }} POINTS
+              <span aria-hidden="true">↓</span>
             </button>
             <p v-if="installMessage" class="mobile-install-message" role="status">{{ installMessage }}</p>
           </div>
@@ -1908,6 +2121,7 @@ onUnmounted(() => {
               <input v-model="trendingSearchQuery" type="search" placeholder="Search memecoins" aria-label="Search memecoins by name, ticker, or contract address" />
             </label>
             <button class="advanced-filter-toggle" type="button" :aria-expanded="advancedFiltersOpen" @click="advancedFiltersOpen = !advancedFiltersOpen">FILTERS<span>{{ activeMarketFilterCount }}</span></button>
+            <button v-if="trendingMode === 'new'" class="advanced-filter-toggle quality-picks-toggle" :class="{ active: newPairsQualityOnly }" type="button" :aria-pressed="newPairsQualityOnly" title="Quality picks require a score of at least 55, at least $5,000 liquidity and $1,000 24h volume, and a clear or caution review. This is not a safety guarantee." @click="newPairsQualityOnly = !newPairsQualityOnly">QUALITY PICKS<span>{{ newPairQualityPickCount }}</span></button>
           </div>
           <div class="chain-filters" role="group" aria-label="Filter launches by chain">
             <span>CHAIN</span>
@@ -1964,16 +2178,21 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
+          <details v-if="marketFeedWarning && marketFeedCoins.length" class="market-warning" role="status">
+            <summary>PARTIAL FEED <span aria-hidden="true">ⓘ</span></summary>
+            <span class="market-warning-detail">{{ marketFeedWarning }}</span>
+          </details>
           <div v-if="marketFeedError && marketFeedCoins.length" class="market-error" role="status"><strong>Showing last known pair data</strong><span>{{ marketFeedError }} Market values may be out of date.</span><button type="button" @click="refreshCurrentMarketFeed">RETRY ↻</button></div>
           <div v-if="marketFeedError && !marketFeedCoins.length" class="market-error" role="alert"><strong>{{ trendingMode === 'new' ? 'New-pair feed unavailable' : 'Live launch feed unavailable' }}</strong><span>{{ marketFeedError }}</span><button type="button" @click="refreshCurrentMarketFeed">RETRY ↻</button></div>
           <div v-else-if="marketFeedLoading && !marketFeedCoins.length" class="market-loading market-skeleton" role="status"><span></span><span></span><span></span><span></span><small>{{ trendingMode === 'new' ? 'Discovering recently created pairs…' : 'Loading live market pairs…' }}</small></div>
           <div v-else-if="trendingSearchQuery.trim() && visibleTrendingCoins.length === 0" class="market-empty"><strong>No memecoins match “{{ trendingSearchQuery.trim() }}”.</strong><span>Try another name, ticker, or contract address.</span></div>
+          <div v-else-if="trendingMode === 'new' && newPairsQualityOnly && visibleTrendingCoins.length === 0" class="market-empty"><strong>No pairs currently meet the quality-pick thresholds.</strong><span>Turn off QUALITY PICKS to view every detected recent pair. Missing metrics and risk data are not treated as positive evidence.</span></div>
           <div v-else-if="trendingMode === 'new' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No recently created pairs were returned by the supported providers.</strong><span>Try another chain or check back after the next feed refresh. Unavailable market metrics remain marked N/A.</span></div>
           <div v-else-if="trendingMode === 'clear' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No fully clear reviews in the current fresh pool list.</strong><span>That does not make other tokens safe; their review may have warnings or missing data.</span></div>
           <div v-else-if="trendingMode === 'boosted' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No boosted coins found in the current fresh pool list.</strong><span>Boosted listings will appear here when they match the current launch and market data filters.</span></div>
           <div v-else-if="visibleTrendingCoins.length === 0" class="market-empty"><strong>No pairs match the selected filters.</strong><span>Adjust the chain, timeframe, search, or advanced filters.</span></div>
-          <TrendingTable v-else :coins="displayedTrendingCoins" :timeframe="selectedMarketTimeframe" :watchlist-keys="savedTrendingKeys" :liquidity-changes="activeLiquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
-          <div class="market-foot"><span>{{ trendingMode === 'new' ? 'Newly created pools discovered by supported providers; results are capped at 100 and limited to the last 30 days.' : 'Showing up to 100 ranked pools from supported chains, created within the last 30 days.' }}</span><span>Quality tiers combine available liquidity, volume, activity, momentum, and review data; they are not safety guarantees.</span></div>
+          <TrendingTable v-else :coins="displayedTrendingCoins" :timeframe="selectedMarketTimeframe" :show-seconds-age="trendingMode === 'new'" :watchlist-keys="savedTrendingKeys" :liquidity-changes="activeLiquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
+          <div class="market-foot"><span>{{ trendingMode === 'new' ? (newPairsQualityOnly ? 'Quality picks require score ≥55, liquidity ≥$5K, 24h volume ≥$1K, and a clear or caution review; they are not safety guarantees.' : 'Latest pools from supported providers; up to 200 unique tokens, limited to pools created within the last 30 days. Pool age uses the provider creation timestamp.') : 'Showing up to 100 ranked pools from supported chains, created within the last 30 days.' }}</span><span>Quality tiers combine available liquidity, volume, activity, momentum, and review data; they are not safety guarantees.</span></div>
         </template>
 
         <template v-else>
@@ -1990,6 +2209,62 @@ onUnmounted(() => {
     <MarketCoinDetail :coin="selectedMarketCoin" @close="selectedMarketCoin = null" @scan="scanTrendingCoin" />
     <CoinMarketDetail :coin="selectedListedCoin" @close="selectedListedCoin = null" />
       <AssistantChat :scan-context="assistantScanContext" :auth-token="walletSession?.token || ''" />
+  </div>
+
+  <div
+    v-if="appRewardDialogOpen"
+    class="app-reward-overlay"
+    role="presentation"
+    @click.self="appRewardDialogOpen = false"
+  >
+    <section
+      class="app-reward-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="app-reward-title"
+      @keydown.esc.stop.prevent="appRewardDialogOpen = false"
+    >
+      <button class="app-reward-close" type="button" aria-label="Close reward dialog" @click="appRewardDialogOpen = false">×</button>
+      <div class="app-reward-sparkles" aria-hidden="true"><span>✦</span><span>✧</span><span>✦</span><span>✧</span><span>✦</span></div>
+      <span class="app-reward-kicker">APP DOWNLOAD REWARD</span>
+      <h2 id="app-reward-title" v-if="appRewardClaimed && appRewardAddedPoints > 0">Congratulations, {{ walletSession?.username?.trim() || 'there' }}!</h2>
+      <h2 id="app-reward-title" v-else-if="appRewardClaimed">Reward already claimed</h2>
+      <h2 id="app-reward-title" v-else>Congratulations, {{ walletSession?.username?.trim() || 'there' }}!</h2>
+      <p v-if="appRewardClaimed && appRewardAddedPoints > 0">
+        {{ appRewardAddedPoints.toLocaleString() }} SHIBA Points were added to your existing points balance.
+      </p>
+      <p v-else-if="appRewardClaimed">
+        This account has already received its full {{ appRewardPoints.toLocaleString() }}-point app reward.
+      </p>
+      <p v-else-if="appRewardClaimAmount < appRewardPoints">
+        Your earlier app bonus counts toward the 20,000-point total. Claim the remaining points to complete your reward.
+      </p>
+      <p v-else>
+        Your {{ appRewardPoints.toLocaleString() }}-point app reward is ready. Claim it to add the points to your current balance.
+      </p>
+      <div class="app-reward-points">
+        <strong>{{ (appRewardClaimed && appRewardAddedPoints > 0 ? appRewardAddedPoints : appRewardClaimed ? appRewardPoints : appRewardClaimAmount).toLocaleString() }}</strong>
+        <span>{{ appRewardClaimed && appRewardAddedPoints > 0 ? 'SHIBA POINTS ADDED' : appRewardClaimed ? 'SHIBA POINTS TOTAL' : 'SHIBA POINTS TO CLAIM' }}</span>
+      </div>
+      <p v-if="appRewardCurrentBalance !== null" class="app-reward-balance">
+        {{ appRewardClaimed && appRewardAddedPoints > 0 ? 'New' : 'Current' }} points balance:
+        <strong>{{ appRewardCurrentBalance.toLocaleString() }}</strong>
+      </p>
+      <p v-if="appRewardDialogError" class="app-reward-error" role="alert">{{ appRewardDialogError }}</p>
+      <button v-if="appRewardClaimed" class="app-reward-claim-button" type="button" disabled>
+        REWARD CLAIMED <span aria-hidden="true">✓</span>
+      </button>
+      <button
+        v-else
+        class="app-reward-claim-button"
+        type="button"
+        :disabled="appRewardClaiming || appRewardStatusLoading"
+        @click="claimAppDownloadBonus"
+      >
+        {{ appRewardStatusLoading ? 'CHECKING ACCOUNT…' : appRewardClaiming ? 'ADDING POINTS…' : walletSession?.token ? `CLAIM ${appRewardClaimAmount.toLocaleString()} POINTS` : 'SIGN IN TO CLAIM' }}
+      </button>
+      <small>In-app SHIBA Points are not cash or on-chain $SRC. This reward is one-time per account.</small>
+    </section>
   </div>
 
   <div v-if="bannedUser" class="banned-access-shell">
@@ -2571,6 +2846,10 @@ onUnmounted(() => {
   gap: 12px;
 }
 
+.landing-how-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .landing-feature-grid article {
   display: flex;
   min-height: 250px;
@@ -3094,6 +3373,176 @@ onUnmounted(() => {
   color: #b7d3c6;
   font-size: 0.95rem;
   line-height: 1.55;
+}
+
+.app-reward-overlay {
+  position: fixed;
+  z-index: 10000;
+  display: grid;
+  padding: 20px;
+  place-items: center;
+  background: rgba(1, 10, 14, 0.78);
+  backdrop-filter: blur(8px);
+  inset: 0;
+}
+
+.app-reward-dialog {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 500px);
+  box-sizing: border-box;
+  padding: 40px 32px 28px;
+  overflow: hidden;
+  border: 1px solid rgba(122, 247, 179, 0.42);
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 50% 0, rgba(122, 247, 179, 0.2), transparent 48%),
+    linear-gradient(145deg, #102c30, #07191f 72%);
+  box-shadow: 0 26px 90px rgba(0, 0, 0, 0.55), 0 0 55px rgba(122, 247, 179, 0.11);
+  color: #f2fff7;
+  text-align: center;
+  animation: app-reward-pop 280ms cubic-bezier(0.2, 0.85, 0.3, 1.15);
+}
+
+.app-reward-close {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 14px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid rgba(198, 220, 224, 0.2);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c9dadd;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.app-reward-sparkles span {
+  position: absolute;
+  z-index: -1;
+  color: #9af9bb;
+  text-shadow: 0 0 18px rgba(122, 247, 179, 0.9);
+  animation: app-reward-twinkle 1.8s ease-in-out infinite alternate;
+}
+
+.app-reward-sparkles span:nth-child(1) { top: 70px; left: 12%; font-size: 25px; }
+.app-reward-sparkles span:nth-child(2) { top: 135px; right: 9%; font-size: 18px; animation-delay: 400ms; }
+.app-reward-sparkles span:nth-child(3) { top: 225px; left: 7%; font-size: 15px; animation-delay: 800ms; }
+.app-reward-sparkles span:nth-child(4) { top: 250px; right: 14%; font-size: 26px; animation-delay: 200ms; }
+.app-reward-sparkles span:nth-child(5) { top: 40px; right: 24%; font-size: 14px; animation-delay: 600ms; }
+
+.app-reward-kicker {
+  color: #8af6b0;
+  font: 800 0.7rem 'DM Mono', monospace;
+  letter-spacing: 0.16em;
+}
+
+.app-reward-dialog h2 {
+  margin: 14px 0 8px;
+  color: #f5fff8;
+  font: 800 clamp(1.7rem, 7vw, 2.45rem) Manrope, sans-serif;
+  line-height: 1.12;
+}
+
+.app-reward-dialog > p {
+  max-width: 390px;
+  margin: 10px auto 0;
+  color: #bed0d2;
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.app-reward-points {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  margin: 22px 0 16px;
+  padding: 16px 12px 14px;
+  border: 1px solid rgba(122, 247, 179, 0.22);
+  border-radius: 14px;
+  background: rgba(122, 247, 179, 0.07);
+}
+
+.app-reward-points strong {
+  color: #8af6b0;
+  font: 900 clamp(2.8rem, 14vw, 4.2rem) Manrope, sans-serif;
+  letter-spacing: -0.06em;
+  line-height: 1;
+  text-shadow: 0 0 26px rgba(122, 247, 179, 0.23);
+}
+
+.app-reward-points span {
+  color: #d3e6dc;
+  font: 800 0.68rem 'DM Mono', monospace;
+  letter-spacing: 0.15em;
+}
+
+.app-reward-dialog > .app-reward-balance {
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #c0d0d2;
+  font-size: 0.84rem;
+}
+
+.app-reward-balance strong {
+  margin-left: 5px;
+  color: #f4fff8;
+  font-family: 'DM Mono', monospace;
+}
+
+.app-reward-dialog > .app-reward-error {
+  color: #ff9a9d;
+}
+
+.app-reward-claim-button {
+  display: flex;
+  width: 100%;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 20px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(110deg, #7af7b3, #b7ff83);
+  color: #052018;
+  font: 900 0.9rem 'DM Mono', monospace;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  box-shadow: 0 8px 26px rgba(122, 247, 179, 0.16);
+}
+
+.app-reward-claim-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.app-reward-claim-button:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.app-reward-dialog > small {
+  display: block;
+  margin: 14px auto 0;
+  color: #91a8ac;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+@keyframes app-reward-pop {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes app-reward-twinkle {
+  from { opacity: 0.4; transform: scale(0.75) rotate(-12deg); }
+  to { opacity: 1; transform: scale(1.15) rotate(12deg); }
 }
 
 .mobile-install-art {
@@ -3648,6 +4097,10 @@ onUnmounted(() => {
     width: 100%;
     box-sizing: border-box;
     min-height: 54px;
+  }
+
+  .app-reward-dialog {
+    padding: 38px 21px 24px;
   }
 
   .mobile-install-art {

@@ -1233,6 +1233,7 @@ body { min-width: 0; background: var(--desk-paper); color: var(--desk-ink); }
 .market-timeframes button.active { border-color: #839a50; background: #e9f0d7; color: #435733; }
 .advanced-filter-toggle { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .advanced-filter-toggle span { display: grid; min-width: 16px; height: 16px; place-items: center; border-radius: 50%; background: #e9f0d7; color: #526a3b; }
+.quality-picks-toggle.active { border-color: #839a50; background: #e9f0d7; color: #435733; }
 .advanced-market-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 13px; border: 1px solid #dce0d7; border-top: 0; background: #fbfcf9; }
 .advanced-market-filters > label { display: grid; min-width: 0; gap: 5px; color: #7d8678; font: 7px 'DM Mono', monospace; letter-spacing: .35px; }
 .advanced-market-filters input,.advanced-market-filters select { width: 100%; min-width: 0; height: 31px; box-sizing: border-box; padding: 0 8px; border: 1px solid #dce0d7; border-radius: 0; background: #fff; color: #3c4639; font: 9px 'DM Sans', sans-serif; }
@@ -1256,4 +1257,35 @@ body { min-width: 0; background: var(--desk-paper); color: var(--desk-ink); }
 
 @media (max-width: 380px) {
   .advanced-market-filters { grid-template-columns: minmax(0, 1fr); }
+}
+
+.market-warning {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 10px auto;
+}
+.market-warning summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid #e8dfb8;
+  border-left: 2px solid #b79643;
+  background: #fffbee;
+  color: #66551f;
+  cursor: pointer;
+  font: 700 9px 'DM Mono', monospace;
+  list-style: none;
+}
+.market-warning summary::-webkit-details-marker { display: none; }
+.market-warning summary span { color: #85733d; font-size: 10px; }
+.market-warning .market-warning-detail {
+  display: block;
+  padding: 9px 11px;
+  border: 1px solid #e8dfb8;
+  border-top: 0;
+  background: #fffbee;
+  color: #85733d;
+  font-size: 9px;
+  line-height: 1.5;
 }

@@ -271,6 +271,15 @@
   color: #e0b4aa;
 }
 
+.dark-mode .market-warning summary,
+.dark-mode .market-warning .market-warning-detail {
+  border-color: #564d2b;
+  background: #292719;
+  color: #d9ca84;
+}
+.dark-mode .market-warning summary span,
+.dark-mode .market-warning .market-warning-detail { color: #c1b475; }
+
 .dark-mode .signal-index-heading h2,
 .dark-mode .signal-index-grid article > div > strong,
 .dark-mode .event-card h3,
@@ -3300,6 +3309,7 @@
 }
 
 :root.dark-mode .market-timeframes button.active,
+:root.dark-mode .quality-picks-toggle.active,
 :root.dark-mode .advanced-filter-toggle span {
   border-color: #4a7850;
   background: #17352b;

@@ -8,6 +8,25 @@ import { ensureUserProfileAvatarColumn } from '../services/userProfileAvatars.js
 
 const router = Router()
 const srcWithdrawLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
+const appDownloadRewardPoints = 20_000
+
+async function getAppDownloadRewardStatus(identityKey) {
+  await ensureRewardsTables()
+  const result = await query(
+    `SELECT
+       COALESCE((SELECT amount FROM cobra_point_ledger WHERE reason_key = $1), 0)::BIGINT AS legacy_awarded,
+       COALESCE((SELECT amount FROM cobra_point_ledger WHERE reason_key = $2), 0)::BIGINT AS upgraded_awarded`,
+    [`app-download:${identityKey}`, `app-download-20k:${identityKey}`],
+  )
+  const previouslyAwarded = Number(result.rows[0]?.legacy_awarded || 0) + Number(result.rows[0]?.upgraded_awarded || 0)
+  const claimAmount = Math.max(0, appDownloadRewardPoints - previouslyAwarded)
+  return {
+    claimed: claimAmount === 0,
+    rewardPoints: appDownloadRewardPoints,
+    claimAmount,
+    previouslyAwarded,
+  }
+}
 
 async function getSrcBalance(identityKey, database = pool) {
   const result = await database.query(
@@ -60,25 +79,62 @@ router.post('/daily-login/claim', requireAuth, async (request, response, next) =
   }
 })
 
+router.get('/app-download/status', requireAuth, async (request, response, next) => {
+  const identityKey = String(request.user.id)
+  try {
+    const status = await getAppDownloadRewardStatus(identityKey)
+    response.set('Cache-Control', 'private, no-store')
+    response.json({
+      ...status,
+      totalPoints: await getCobraPoints(identityKey),
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.post('/app-download/claim', requireAuth, async (request, response, next) => {
   const identityKey = String(request.user.id)
-  const reasonKey = `app-download:${identityKey}`
   try {
-    const reward = await awardCobraPoints(identityKey, 300, 'App download bonus', reasonKey)
+    const status = await getAppDownloadRewardStatus(identityKey)
+    if (status.claimed) {
+      response.set('Cache-Control', 'private, no-store')
+      return response.json({
+        awarded: 0,
+        alreadyClaimed: true,
+        ...status,
+        totalPoints: await getCobraPoints(identityKey),
+      })
+    }
+
+    const reward = await awardCobraPoints(
+      identityKey,
+      status.claimAmount,
+      status.previouslyAwarded ? 'App download reward top-up' : 'App download bonus',
+      `app-download-20k:${identityKey}`,
+    )
     if (!reward) {
-      const existing = await query(
-        'SELECT EXISTS (SELECT 1 FROM cobra_point_ledger WHERE reason_key = $1) AS already_claimed',
-        [reasonKey],
-      )
-      if (!existing.rows[0]?.already_claimed) {
-        return response.status(409).json({ error: 'The app download bonus is temporarily unavailable.' })
+      const latestStatus = await getAppDownloadRewardStatus(identityKey)
+      if (!latestStatus.claimed) {
+        return response.status(409).json({ error: 'The app download reward is temporarily unavailable.' })
       }
+      response.set('Cache-Control', 'private, no-store')
+      return response.json({
+        awarded: 0,
+        alreadyClaimed: true,
+        ...latestStatus,
+        totalPoints: await getCobraPoints(identityKey),
+      })
     }
 
     response.set('Cache-Control', 'private, no-store')
     response.json({
-      awarded: reward ? Number(reward.awarded) : 0,
-      alreadyClaimed: !reward,
+      awarded: Number(reward.awarded),
+      alreadyClaimed: false,
+      rewardPoints: status.rewardPoints,
+      claimAmount: 0,
+      previouslyAwarded: status.previouslyAwarded,
+      claimed: true,
       totalPoints: await getCobraPoints(identityKey),
     })
   } catch (error) {

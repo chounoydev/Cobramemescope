@@ -53,8 +53,8 @@ router.post('/trending/watchlist', watchlistMarketLimiter, async (request, respo
 })
 
 router.get('/trending/pairs', trendingLimiter, async (request, response, next) => {
-  const limit = parseLimit(request.query.limit, 100, 100)
-  if (limit === null) return response.status(400).json({ error: 'Limit must be a whole number from 1 to 100.' })
+  const limit = parseLimit(request.query.limit, 200, 200)
+  if (limit === null) return response.status(400).json({ error: 'Limit must be a whole number from 1 to 200.' })
 
   try {
     const result = await getNewPairs(limit)
@@ -65,6 +65,7 @@ router.get('/trending/pairs', trendingLimiter, async (request, response, next) =
       windowDays: 30,
       refreshSeconds: 30,
       stale: result.stale,
+      warnings: result.warnings,
     })
   } catch (error) {
     next(error)
@@ -111,7 +112,8 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
 
   try {
     const result = await getTrendingMemecoins(limit)
-    const promoted = await getActivePromotions()
+    const databaseAvailable = Boolean(process.env.DATABASE_URL)
+    const promoted = databaseAvailable ? await getActivePromotions() : []
     const promotedCoins = promoted.map((token, index) => ({
       rank: index + 1,
       address: token.address,
@@ -146,8 +148,10 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Promotion does not replace an on-chain security review.'] },
     }))
     const promotedKeys = new Set(promotedCoins.map(marketCoinKey))
-    const communityTokens = (await listCommunityTrackedTokens())
-      .filter((token) => !promotedKeys.has(marketCoinKey({ chainId: 'solana', address: token.address })))
+    const communityTokens = databaseAvailable
+      ? (await listCommunityTrackedTokens())
+        .filter((token) => !promotedKeys.has(marketCoinKey({ chainId: 'solana', address: token.address })))
+      : []
     const communityCoins = communityTokens.map((token) => ({
       rank: 0,
       address: token.address,
@@ -203,6 +207,9 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       refreshSeconds: 30,
       excludedChange24h: -20,
       stale: result.stale,
+      warnings: databaseAvailable
+        ? []
+        : ['Promoted and community-tracked listings are unavailable while the database is disabled.'],
     })
   } catch (error) {
     next(error)

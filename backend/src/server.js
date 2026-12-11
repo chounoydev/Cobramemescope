@@ -174,14 +174,16 @@ export default app
 if (process.env.VERCEL !== '1') {
   const port = Number(process.env.PORT) || 3001
   const server = app.listen(port, () => console.log(`Cobra MemeScope API listening on http://localhost:${port}`))
+  const accountDeletionWorkerEnabled = process.env.NODE_ENV === 'production'
+    || process.env.ENABLE_LOCAL_ACCOUNT_DELETION_WORKER === 'true'
   const accountDeletionInterval = setInterval(() => {
-    if (!process.env.DATABASE_URL) return
+    if (!process.env.DATABASE_URL || !accountDeletionWorkerEnabled) return
     void processScheduledAccountDeletions().catch((error) => {
       console.error('Scheduled account deletion processing failed:', error.message)
     })
   }, 60_000)
   accountDeletionInterval.unref()
-  if (process.env.DATABASE_URL) {
+  if (process.env.DATABASE_URL && accountDeletionWorkerEnabled) {
     void processScheduledAccountDeletions().catch((error) => {
       console.error('Initial scheduled account deletion processing failed:', error.message)
     })

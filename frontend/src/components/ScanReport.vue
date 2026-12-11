@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { ContractScan, ScanCheck } from '../lib/api'
 import { formatCurrency } from '../lib/currency'
+import TokenLogo from './TokenLogo.vue'
 
 const props = defineProps<{ report: ContractScan }>()
 
@@ -49,7 +50,12 @@ function shortAddress(value: string) {
   <section class="report-shell" aria-labelledby="report-title">
     <div class="report-header">
       <div class="report-token">
-        <div class="token-monogram">{{ report.token.symbol === '—' ? '?' : report.token.symbol.slice(0, 1) }}</div>
+        <TokenLogo
+          :src="report.token.imageUrl"
+          :symbol="report.token.symbol"
+          :address="report.address"
+          :size="56"
+        />
         <div>
           <div class="report-overline">CONTRACT REPORT <span>{{ report.chain }}</span></div>
           <h2 id="report-title">{{ report.token.name }} <small>{{ report.token.symbol }}</small></h2>
@@ -125,7 +131,7 @@ function shortAddress(value: string) {
 <style scoped>
 .report-shell { border: 1px solid #d9ddd4; background: #fff; }
 .report-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 23px 25px; border-bottom: 1px solid #e8eae4; }
-.report-token { display: flex; min-width: 0; align-items: center; gap: 14px; }.token-monogram { display: grid; width: 49px; height: 49px; flex: 0 0 auto; place-items: center; background: #e0f36a; color: #1d241d; font-family: Manrope, sans-serif; font-size: 20px; font-weight: 800; }
+.report-token { display: flex; min-width: 0; align-items: center; gap: 14px; }
 .report-overline { color: #858b7f; font-family: 'DM Mono', monospace; font-size: 8px; letter-spacing: 1px; }.report-overline span { margin-left: 8px; color: #5c7054; }.report-token h2 { overflow: hidden; margin-top: 4px; color: #171c17; font-family: Manrope, sans-serif; font-size: 21px; text-overflow: ellipsis; white-space: nowrap; }.report-token h2 small { margin-left: 5px; color: #81877d; font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 400; }.report-token code { display: block; overflow: hidden; max-width: min(60vw, 500px); margin-top: 5px; color: #92978e; font-size: 9px; text-overflow: ellipsis; }
 .verdict-chip { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 8px 11px; font-size: 10px; font-weight: 700; }.verdict-icon { display: grid; width: 19px; height: 19px; flex: 0 0 auto; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 15px; font-weight: 800; line-height: 1; }.is-critical { background: #f5dce1; color: #842d38; }.is-critical .verdict-icon { border-color: #842d38; background: #842d38; color: #fff; }.is-danger { background: #fae8e5; color: #b4372d; }.is-danger .verdict-icon { border-color: #b4372d; background: #b4372d; color: #fff; }.is-caution { background: #fbf0d9; color: #9b6a18; }.is-limited { background: #eceee8; color: #666e61; }.is-limited .verdict-icon { font-size: 11px; }.is-clear { background: #e7f1df; color: #466637; }.is-clear .verdict-icon { border-color: #466637; background: #466637; color: #fff; }
 .report-counts { display: flex; align-items: center; gap: 0; padding: 14px 25px; border-bottom: 1px solid #e8eae4; background: #f8f9f5; }.report-counts > div { display: grid; min-width: 93px; gap: 2px; }.report-counts strong { font-family: Manrope, sans-serif; font-size: 20px; line-height: 1; }.report-counts span { color: #7e847b; font-family: 'DM Mono', monospace; font-size: 7px; letter-spacing: .6px; }.count-danger strong { color: #b43a31; }.count-caution strong { color: #aa741d; }.count-unknown strong { color: #737a70; }.report-counts p { margin-left: auto; color: #848b80; font-size: 9px; }
@@ -134,7 +140,7 @@ function shortAddress(value: string) {
 .signal-list { padding: 0; list-style: none; }.signal-row { display: grid; grid-template-columns: 23px minmax(0, 1fr) auto; gap: 10px; padding: 12px 18px; border-bottom: 1px solid #eff0ec; }.signal-row:last-child { border-bottom: 0; }.signal-mark { display: grid; width: 20px; height: 20px; place-items: center; border: 1px solid currentColor; font-size: 10px; font-weight: 700; }.signal-danger { color: #ac352c; }.signal-caution { color: #9b6a18; }.signal-clear { color: #537346; }.signal-unknown { color: #747b71; }.signal-copy { min-width: 0; }.signal-copy > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }.signal-copy strong { color: #323830; font-size: 10px; font-weight: 700; }.signal-copy b { color: #323830; font-family: 'DM Mono', monospace; font-size: 9px; }.signal-copy p { margin-top: 4px; color: #747b72; font-size: 9px; line-height: 1.5; }.signal-copy small { display: block; margin-top: 5px; color: #a1a69e; font-family: 'DM Mono', monospace; font-size: 7px; }.signal-status { padding-top: 2px; color: #888e84; font-family: 'DM Mono', monospace; font-size: 7px; }
 .evidence-sidebar { min-width: 0; }.holder-section { border-bottom: 1px solid #e8eae4; }.holder-row { display: grid; grid-template-columns: 23px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 9px 17px; border-bottom: 1px solid #eff0ec; }.holder-row:last-child { border-bottom: 0; }.holder-rank { color: #a1a69d; font-family: 'DM Mono', monospace; font-size: 8px; }.holder-row code { color: #50574e; font-family: 'DM Mono', monospace; font-size: 8px; }.holder-row small { display: block; margin-top: 3px; color: #92988e; font-size: 8px; }.holder-row strong { color: #353b32; font-family: 'DM Mono', monospace; font-size: 9px; }.source-section .report-section-head { min-height: 58px; }.source-row { display: flex; justify-content: space-between; gap: 8px; padding: 9px 17px; border-bottom: 1px solid #eff0ec; color: #656d62; font-size: 9px; }.source-row strong { font-family: 'DM Mono', monospace; font-size: 8px; font-weight: 500; text-transform: uppercase; }.source-available { color: #557542; }.source-unavailable { color: #9b6a18; }.source-section > p { padding: 13px 17px; color: #8c9388; font-size: 8px; line-height: 1.6; }
 .report-footer { display: flex; justify-content: space-between; gap: 12px; padding: 11px 18px; border-top: 1px solid #e8eae4; color: #91978e; font-size: 8px; }.report-footer a { color: #455e3a; font-weight: 700; }
-@media (max-width: 760px) { .report-header { align-items: flex-start; padding: 16px 13px; }.report-token { gap: 9px; }.token-monogram { width: 39px; height: 39px; font-size: 16px; }.report-token h2 { font-size: 16px; }.verdict-chip { max-width: 130px; padding: 7px; font-size: 8px; }.report-counts { flex-wrap: wrap; gap: 12px; padding: 12px; }.report-counts > div { min-width: 60px; }.report-counts p { width: 100%; margin: 0; }.market-metrics { grid-template-columns: repeat(2, 1fr); }.market-metrics > div { padding: 12px; border-bottom: 1px solid #e8eae4; }.market-metrics > div:nth-child(2) { border-right: 0; }.report-columns { grid-template-columns: 1fr; }.signal-section { border-right: 0; border-bottom: 1px solid #e8eae4; }.signal-row { padding: 11px 12px; }.report-footer { flex-wrap: wrap; padding: 10px 12px; }.report-footer span:last-child { width: 100%; } }
+@media (max-width: 760px) { .report-header { align-items: flex-start; padding: 16px 13px; }.report-token { gap: 9px; }.report-token h2 { font-size: 16px; }.verdict-chip { max-width: 130px; padding: 7px; font-size: 8px; }.report-counts { flex-wrap: wrap; gap: 12px; padding: 12px; }.report-counts > div { min-width: 60px; }.report-counts p { width: 100%; margin: 0; }.market-metrics { grid-template-columns: repeat(2, 1fr); }.market-metrics > div { padding: 12px; border-bottom: 1px solid #e8eae4; }.market-metrics > div:nth-child(2) { border-right: 0; }.report-columns { grid-template-columns: 1fr; }.signal-section { border-right: 0; border-bottom: 1px solid #e8eae4; }.signal-row { padding: 11px 12px; }.report-footer { flex-wrap: wrap; padding: 10px 12px; }.report-footer span:last-child { width: 100%; } }
 
 :global(.dark-mode) .report-shell {
   border-color: #23505a;
@@ -208,11 +214,6 @@ function shortAddress(value: string) {
 :global(.dark-mode) .report-shell .source-section > p,
 :global(.dark-mode) .report-shell .report-footer {
   color: #b1c5ca;
-}
-
-:global(.dark-mode) .report-shell .token-monogram {
-  background: #91f276;
-  color: #102018;
 }
 
 :global(.dark-mode) .report-shell .count-danger strong {
