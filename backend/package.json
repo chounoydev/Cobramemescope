@@ -11,6 +11,9 @@
   "engines": {
     "node": ">=20"
   },
+  "overrides": {
+    "rpc-websockets": "9.1.1"
+  },
   "dependencies": {
     "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^1.99.0",
