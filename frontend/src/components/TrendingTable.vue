@@ -64,6 +64,15 @@ function formatUsd(value: number) {
   return formatCurrency(value, true)
 }
 
+function formatChange(value: number | null | undefined) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  return `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`
+}
+
+function formatActivity(value: number | null | undefined) {
+  return value === null || value === undefined || !Number.isFinite(value) ? '—' : String(value)
+}
+
 function formatAge(hours: number) {
   if (hours < 1) return '<1h'
   if (hours < 48) return `${hours}h`
@@ -93,7 +102,7 @@ function qualityClass(coin: TrendingMemecoin) {
           <td><div class="quality-score" :class="qualityClass(coin)"><strong>{{ coin.qualityScore == null ? '—' : coin.qualityScore.toFixed(0) }}</strong><small>{{ coin.qualityTier || 'EARLY' }}</small></div></td>
           <td class="numeric-cell">{{ coin.marketCapUsd == null ? '—' : formatUsd(coin.marketCapUsd) }}</td>
           <td class="numeric-cell">{{ formatAge(coin.ageHours) }}</td>
-          <td class="move-cell" :class="coin.change24h >= 0 ? 'move-up' : 'move-down'">{{ coin.change24h >= 0 ? '+' : '' }}{{ coin.change24h.toFixed(1) }}%<small>{{ coin.momentumLabel }}<span v-if="coin.marketStatus && !coin.momentumLabel.includes(coin.marketStatus)"> · {{ coin.marketStatus }}</span></small></td>
+          <td class="move-cell" :class="coin.change24h != null && coin.change24h >= 0 ? 'move-up' : coin.change24h != null ? 'move-down' : ''">{{ formatChange(coin.change24h) }}<small>{{ coin.momentumLabel }}<span v-if="coin.marketStatus && !coin.momentumLabel.includes(coin.marketStatus)"> · {{ coin.marketStatus }}</span></small></td>
           <td class="liquidity-cell" :class="coin.liquidityUsd < 10_000 ? 'low-liquidity' : ''">
             <strong>{{ formatUsd(coin.liquidityUsd) }}</strong>
             <small v-if="liquidityChange(coin)" :class="liquidityChange(coin)!.amount > 0 ? 'liquidity-up' : liquidityChange(coin)!.amount < 0 ? 'liquidity-down' : 'liquidity-flat'" :title="`Liquidity change since the previous feed refresh: ${liquidityChange(coin)!.percent > 0 ? '+' : ''}${liquidityChange(coin)!.percent.toFixed(2)}%`">
@@ -101,8 +110,8 @@ function qualityClass(coin: TrendingMemecoin) {
             </small>
             <small v-else class="liquidity-baseline">{{ liquidityTrackingLabel(coin) }}</small>
           </td>
-          <td class="numeric-cell">{{ formatUsd(coin.volume24h) }}</td>
-          <td class="activity-cell">{{ coin.buys24h }} / {{ coin.sells24h }}</td>
+          <td class="numeric-cell">{{ coin.volume24h == null ? '—' : formatUsd(coin.volume24h) }}</td>
+          <td class="activity-cell">{{ formatActivity(coin.buys24h) }} / {{ formatActivity(coin.sells24h) }}</td>
           <td><div class="risk-cell" :class="`risk-${coin.risk.level}`"><span>{{ coin.risk.level === 'danger' ? '×' : coin.risk.level === 'caution' ? '△' : coin.risk.level === 'clear' ? '✓' : '?' }}</span><div><strong>{{ coin.risk.label }}</strong><small>{{ coin.risk.reasons.join(' · ') || `${coin.risk.unknownCount} unknown checks` }}</small></div></div></td>
           <td class="row-actions">
             <button class="watchlist-toggle" type="button" :class="{ saved: watchlistKeys?.includes(coinKey(coin)) }" :aria-label="watchlistKeys?.includes(coinKey(coin)) ? 'Remove from watchlist' : 'Add to watchlist'" :title="watchlistKeys?.includes(coinKey(coin)) ? 'Remove from watchlist' : 'Add to watchlist'" @click.stop="emit('watchlistToggle', coin)">{{ watchlistKeys?.includes(coinKey(coin)) ? '★' : '☆' }}</button>

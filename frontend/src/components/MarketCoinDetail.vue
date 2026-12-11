@@ -150,6 +150,7 @@ watch(() => [props.coin && `${props.coin.chainId}:${props.coin.address}`, select
 
   const refreshDetails = async (initial: boolean) => {
     if (refreshInFlight || controller.signal.aborted || !props.coin) return
+    if (document.hidden) return
     refreshInFlight = true
     if (initial && isNewToken) loading.value = true
     try {

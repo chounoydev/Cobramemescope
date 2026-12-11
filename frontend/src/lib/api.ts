@@ -506,7 +506,10 @@ async function readApiResponse<T extends { error?: string }>(response: Response,
 }
 
 export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; excludedChange24h: number; stale: boolean }> {
-  const response = await fetch(`${apiBaseUrl}/api/market/trending?limit=100`)
+  const response = await fetch(`${apiBaseUrl}/api/market/trending?limit=100`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(30_000),
+  })
   const payload = await readApiResponse<{ coins?: TrendingMemecoin[]; updatedAt?: string; windowDays?: number; refreshSeconds?: number; excludedChange24h?: number; stale?: boolean; error?: string }>(response, 'Could not load new market launches.')
   if (!response.ok || !Array.isArray(payload.coins)) throw new Error(payload.error || 'Could not load new market launches.')
   return {

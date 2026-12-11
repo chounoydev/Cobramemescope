@@ -6,6 +6,7 @@ const coinIds = [
 let cachedMarket = null
 let cachedAt = 0
 const cacheTtlMs = 60_000
+const staleCacheTtlMs = 10 * 60_000
 const coinDetailsCache = new Map()
 
 export async function getMarket(limit = 50) {
@@ -29,15 +30,18 @@ export async function getMarket(limit = 50) {
     headers['x-cg-demo-api-key'] = process.env.COINGECKO_DEMO_API_KEY
   }
 
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) })
-  if (!response.ok) {
-    throw new Error(`CoinGecko returned ${response.status}`)
+  let payload
+  try {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) })
+    if (!response.ok) throw new Error(`CoinGecko returned ${response.status}`)
+    payload = await response.json()
+  } catch (error) {
+    if (cachedMarket && Date.now() - cachedAt < staleCacheTtlMs) {
+      return cachedMarket.slice(0, limit)
+    }
+    throw error
   }
-
-  const payload = await response.json()
-  if (!Array.isArray(payload)) {
-    throw new Error('Unexpected market data response')
-  }
+  if (!Array.isArray(payload)) throw new Error('Unexpected market data response')
 
   cachedMarket = payload.map((coin, index) => ({
     id: coin.id,
