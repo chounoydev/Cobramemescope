@@ -60,6 +60,9 @@ const commonQuoteSymbols = new Set([
 let cachedCoins = null
 let cachedAt = 0
 let pendingUpdate = null
+let cachedNewPairs = null
+let cachedNewPairsAt = 0
+let pendingNewPairsUpdate = null
 const chartDataCache = new Map()
 
 function numberOrNull(value) {
@@ -87,6 +90,7 @@ function fallbackTokenImage(address, symbol) {
 }
 
 function momentumScore(liquidity, volume, change, buys, sells) {
+  if (liquidity === null || volume === null || change === null) return null
   const boundedChange = Math.max(0, Math.min(300, change || 0))
   const trades = (buys || 0) + (sells || 0)
   return boundedChange * 0.6
@@ -95,28 +99,51 @@ function momentumScore(liquidity, volume, change, buys, sells) {
     + Math.log10(trades + 1) * 7
 }
 
-function qualityScore(liquidity, volume, change, buys, sells, ageHours, marketCap) {
+function qualityScore(liquidity, volume, change, buys, sells, ageHours) {
+  const missing = []
+  if (liquidity === null) missing.push('liquidity')
+  if (volume === null) missing.push('24h volume')
+  if (change === null) missing.push('24h movement')
+  if (buys === null || sells === null) missing.push('buy/sell activity')
+  if (ageHours === null) missing.push('pool age')
+  if (missing.length) {
+    return {
+      score: null,
+      reasons: [`Insufficient data: ${missing.join(', ')} is unavailable.`],
+    }
+  }
+
   const safeLiquidity = Math.max(0, liquidity || 0)
   const safeVolume = Math.max(0, volume || 0)
   const safeBuys = Math.max(0, buys || 0)
   const safeSells = Math.max(0, sells || 0)
   const trades = safeBuys + safeSells
-  const buyRatio = trades ? safeBuys / trades : 0.5
+  const buyRatio = trades ? safeBuys / trades : 0
   const participation = Math.min(1, trades / 500)
   const liquidityQuality = Math.min(1, Math.log10(safeLiquidity + 1) / 5.5)
   const volumeQuality = Math.min(1, Math.log10(safeVolume + 1) / 5)
   const positiveMove = Math.max(0, Math.min(100, change || 0))
   const ageQuality = ageHours >= 1 && ageHours <= 72 ? 1 : Math.max(0.35, 1 - Math.max(0, ageHours - 72) / 720)
-  const marketCapQuality = marketCap > 0 ? Math.min(1, Math.log10(marketCap + 1) / 7) : 0.5
-  const balancedActivity = 1 - Math.min(0.45, Math.abs(0.5 - buyRatio))
+  const balancedActivity = trades ? 1 - Math.min(0.45, Math.abs(0.5 - buyRatio)) : 0
 
-  return Math.round((liquidityQuality * 28
+  const score = Math.round(((liquidityQuality * 28
     + volumeQuality * 22
     + participation * 18
     + balancedActivity * 12
     + Math.min(positiveMove, 40) / 40 * 10
-    + marketCapQuality * 5
-    + ageQuality * 5) * 10) / 10
+    + ageQuality * 5) / 95 * 100) * 10) / 10
+  return {
+    score,
+    reasons: [
+      `Liquidity depth contributes ${Math.round(liquidityQuality * 28)} of 28 points.`,
+      `24h volume contributes ${Math.round(volumeQuality * 22)} of 22 points.`,
+      `Observed ${trades} buys and sells; activity contributes ${Math.round(participation * 18)} of 18 points.`,
+      `Buy/sell balance contributes ${Math.round(balancedActivity * 12)} of 12 points.`,
+      `24h movement contributes ${Math.round(Math.min(positiveMove, 40) / 40 * 10)} of 10 points.`,
+      `Pool age contributes ${Math.round(ageQuality * 5)} of 5 points.`,
+      'Holder distribution is not included in this market-feed score.',
+    ],
+  }
 }
 
 function growthLabel(change, buys, sells, ageHours) {
@@ -126,7 +153,7 @@ function growthLabel(change, buys, sells, ageHours) {
   return 'FRESH PAIR'
 }
 
-function candidateFromPair(profile, pair) {
+function candidateFromPair(profile, pair, includeAllPairs = false) {
   const address = String(profile.tokenAddress || '')
   const normalizedAddress = normalizeTokenAddress(pair.chainId, address)
   const token = [pair.baseToken, pair.quoteToken].find((item) =>
@@ -139,16 +166,21 @@ function candidateFromPair(profile, pair) {
   const change = numberOrNull(pair.priceChange?.h24)
   const buys = numberOrNull(pair.txns?.h24?.buys)
   const sells = numberOrNull(pair.txns?.h24?.sells)
-  if (createdAt === null || liquidity === null || volume === null || change === null) return null
+  if (createdAt === null) return null
 
   const createdAtMs = createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
   const ageMs = Date.now() - createdAtMs
   if (ageMs < 0 || ageMs > newPoolMaxAgeMs) return null
-  if (change <= dumpThreshold24h || liquidity < minimumLiquidityUsd || volume < minimumVolume24hUsd) return null
+  if (!includeAllPairs && (liquidity === null || volume === null || change === null
+    || change <= dumpThreshold24h || liquidity < minimumLiquidityUsd || volume < minimumVolume24hUsd)) return null
 
   const ageHours = ageMs / 3_600_000
   const score = momentumScore(liquidity, volume, change, buys, sells)
-  const quality = qualityScore(liquidity, volume, change, buys, sells, ageMs / 3_600_000, numberOrNull(pair.marketCap))
+  const quality = qualityScore(liquidity, volume, change, buys, sells, ageMs / 3_600_000)
+  const qualityValue = quality.score
+  const change5m = numberOrNull(pair.priceChange?.m5)
+  const change1h = numberOrNull(pair.priceChange?.h1)
+  const change6h = numberOrNull(pair.priceChange?.h6)
   return {
     address,
     chainId: pair.chainId,
@@ -161,14 +193,18 @@ function candidateFromPair(profile, pair) {
     ageHours: Math.round(ageHours),
     priceUsd: numberOrNull(pair.priceUsd),
     marketCapUsd: numberOrNull(pair.marketCap),
+    change5m,
+    change1h,
+    change6h,
     change24h: change,
     liquidityUsd: liquidity,
     volume24h: volume,
-    buys24h: buys || 0,
-    sells24h: sells || 0,
-    momentumScore: Math.round(score * 10) / 10,
-    qualityScore: quality,
-    qualityTier: quality >= 70 ? 'STRONG' : quality >= 55 ? 'WATCH' : 'EARLY',
+    buys24h: buys,
+    sells24h: sells,
+    momentumScore: score === null ? null : Math.round(score * 10) / 10,
+    qualityScore: qualityValue,
+    qualityTier: qualityValue === null ? 'INSUFFICIENT' : qualityValue >= 70 ? 'STRONG' : qualityValue >= 55 ? 'WATCH' : 'EARLY',
+    qualityReasons: quality.reasons,
     momentumLabel: growthLabel(change, buys, sells, ageHours),
     promoted: Boolean(profile.promoted),
     boostAmount: numberOrNull(profile.totalAmount ?? profile.amount) || 0,
@@ -179,7 +215,9 @@ function candidateFromPair(profile, pair) {
 
 function summarizeRisk(report) {
   const { flaggedCount, cautionCount, unknownCount } = report.summary
-  const level = flaggedCount ? 'danger' : cautionCount ? 'caution' : unknownCount ? 'limited' : 'clear'
+  const criticalCheck = report.checks.find((check) => check.id === 'honeypot' && check.status === 'danger')
+  const criticalFinding = Boolean(criticalCheck)
+  const level = criticalFinding ? 'critical' : flaggedCount ? 'danger' : cautionCount ? 'caution' : unknownCount ? 'limited' : 'clear'
   const labels = report.checks
     .filter((check) => check.status === 'danger' || check.status === 'caution')
     .slice(0, 2)
@@ -187,11 +225,15 @@ function summarizeRisk(report) {
 
   return {
     level,
-    label: level === 'danger' ? 'HIGH RISK' : level === 'caution' ? 'CAUTION' : level === 'limited' ? 'UNVERIFIED' : 'REVIEW CLEAR',
+    label: level === 'critical' ? 'CRITICAL' : level === 'danger' ? 'HIGH RISK' : level === 'caution' ? 'CAUTION' : level === 'limited' ? 'INSUFFICIENT DATA' : 'LOW REPORTED RISK',
     flaggedCount,
     cautionCount,
     unknownCount,
-    reasons: labels,
+    reasons: level === 'clear'
+      ? ['No warnings were reported by checks that ran; this does not guarantee safety.']
+      : criticalCheck
+        ? [`${criticalCheck.label}: ${criticalCheck.detail}`, ...labels.filter((label) => label !== criticalCheck.label).slice(0, 1)]
+        : labels,
   }
 }
 
@@ -296,7 +338,7 @@ function interleaveCandidatesByChain(candidates) {
   return ordered
 }
 
-async function updateTrendingCoins(limit) {
+async function updateTrendingCoins(limit, includeAllPairs = false) {
   const feeds = [
     { url: profilesUrl, promoted: false },
     { url: 'https://api.dexscreener.com/token-profiles/recent-updates/v1', promoted: false },
@@ -374,16 +416,16 @@ async function updateTrendingCoins(limit) {
       const tokenPairs = pairs.filter((pair) => pair.chainId === chainId
         && [pair.baseToken?.address, pair.quoteToken?.address].some((address) => normalizeTokenAddress(chainId, address) === profileAddress))
       tokenPairs.sort((left, right) => (numberOrNull(right.liquidity?.usd) || 0) - (numberOrNull(left.liquidity?.usd) || 0))
-      const candidate = tokenPairs.map((pair) => candidateFromPair(profile, pair)).find(Boolean)
+      const candidate = tokenPairs.map((pair) => candidateFromPair(profile, pair, includeAllPairs)).find(Boolean)
       if (!candidate) continue
       const key = `${chainId}:${profileAddress}`
       const existing = candidatesByToken.get(key)
-      if (!existing || candidate.momentumScore > existing.momentumScore) candidatesByToken.set(key, candidate)
+      if (!existing || (candidate.momentumScore ?? -1) > (existing.momentumScore ?? -1)) candidatesByToken.set(key, candidate)
     }
   }
 
   const candidates = [...candidatesByToken.values()].sort((left, right) =>
-    right.qualityScore - left.qualityScore || right.momentumScore - left.momentumScore)
+    (right.qualityScore ?? -1) - (left.qualityScore ?? -1) || (right.momentumScore ?? -1) - (left.momentumScore ?? -1))
   const reviewed = []
   const scanLimit = Math.min(candidates.length, limit * 4)
   const scanBatchSize = 8
@@ -393,7 +435,7 @@ async function updateTrendingCoins(limit) {
       if (candidate.chainId === 'sui') {
         return {
           ...candidate,
-          risk: { level: 'limited', label: 'UNVERIFIED', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Sui market activity is screened, but contract risk checks are not available.'] },
+          risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Sui market activity is screened, but contract risk checks are not available.'] },
         }
       }
       try {
@@ -402,33 +444,47 @@ async function updateTrendingCoins(limit) {
       } catch {
         return {
           ...candidate,
-          risk: { level: 'limited', label: 'UNVERIFIED', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Contract risk source unavailable for this chain.'] },
+          risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Contract risk source unavailable for this chain.'] },
         }
       }
     }))
-    reviewed.push(...results.filter((candidate) => candidate.risk.level !== 'danger'))
+    reviewed.push(...(includeAllPairs
+      ? results
+      : results.filter((candidate) => candidate.risk.level !== 'danger' && candidate.risk.level !== 'critical')))
   }
 
   const coins = reviewed
     .sort((left, right) => {
-      const riskPenalty = { clear: 4, caution: -4, limited: -8 }
-      const leftScore = left.qualityScore + riskPenalty[left.risk.level]
-      const rightScore = right.qualityScore + riskPenalty[right.risk.level]
-      return rightScore - leftScore || right.momentumScore - left.momentumScore
+      const riskPenalty = { clear: 4, caution: -4, limited: -8, danger: -20, critical: -30 }
+      const leftScore = (left.qualityScore ?? -1) + riskPenalty[left.risk.level]
+      const rightScore = (right.qualityScore ?? -1) + riskPenalty[right.risk.level]
+      return rightScore - leftScore || (right.momentumScore ?? -1) - (left.momentumScore ?? -1)
     })
     .slice(0, limit)
     .map(({ _pair, ...coin }, index) => {
-      const riskAdjustment = { clear: 4, caution: -4, limited: -8 }[coin.risk.level] || 0
-      const qualityScore = Math.max(0, Math.min(100, Math.round((coin.qualityScore + riskAdjustment) * 10) / 10))
+      const riskAdjustment = { clear: 4, caution: -4, limited: -8, danger: -20, critical: -30 }[coin.risk.level] || 0
+      const qualityScore = coin.qualityScore === null
+        ? null
+        : Math.max(0, Math.min(100, Math.round((coin.qualityScore + riskAdjustment) * 10) / 10))
       return {
         ...coin,
         qualityScore,
-        qualityTier: qualityScore >= 70 ? 'STRONG' : qualityScore >= 55 ? 'WATCH' : 'EARLY',
+        qualityTier: qualityScore === null ? 'INSUFFICIENT' : qualityScore >= 70 ? 'STRONG' : qualityScore >= 55 ? 'WATCH' : 'EARLY',
+        qualityReasons: coin.qualityScore === null
+          ? coin.qualityReasons
+          : [...coin.qualityReasons, coin.risk.level === 'clear'
+            ? 'Automated checks found no reported warnings; this is not a safety guarantee.'
+            : `Automated review status: ${coin.risk.label}.`],
         rank: index + 1,
       }
     })
-  cachedCoins = coins
-  cachedAt = Date.now()
+  if (includeAllPairs) {
+    cachedNewPairs = coins
+    cachedNewPairsAt = Date.now()
+  } else {
+    cachedCoins = coins
+    cachedAt = Date.now()
+  }
   return coins
 }
 
@@ -646,33 +702,53 @@ export async function getTrendingMemecoinDetails(chainId, address, interval = '1
   }
 }
 
-export async function getTrendingMemecoins(limit = maxTrendingCoins) {
+async function getTrendingFeed(limit, includeAllPairs) {
   const safeLimit = Math.min(Math.max(Number(limit) || maxTrendingCoins, 1), maxTrendingCoins)
-  if (cachedCoins && Date.now() - cachedAt < cacheTtlMs) {
-    return { coins: cachedCoins.slice(0, safeLimit), updatedAt: new Date(cachedAt).toISOString(), stale: false }
+  const cached = includeAllPairs ? cachedNewPairs : cachedCoins
+  const updatedAt = includeAllPairs ? cachedNewPairsAt : cachedAt
+  const pending = includeAllPairs ? pendingNewPairsUpdate : pendingUpdate
+  if (cached && Date.now() - updatedAt < cacheTtlMs) {
+    return { coins: cached.slice(0, safeLimit), updatedAt: new Date(updatedAt).toISOString(), stale: false }
   }
-  if (pendingUpdate) {
+  if (pending) {
     try {
-      const coins = await pendingUpdate
-      return { coins: coins.slice(0, safeLimit), updatedAt: new Date(cachedAt).toISOString(), stale: false }
+      const coins = await pending
+      const cacheTime = includeAllPairs ? cachedNewPairsAt : cachedAt
+      return { coins: coins.slice(0, safeLimit), updatedAt: new Date(cacheTime).toISOString(), stale: false }
     } catch (error) {
-      if (cachedCoins && Date.now() - cachedAt < staleCacheTtlMs) {
-        return { coins: cachedCoins.slice(0, safeLimit), updatedAt: new Date(cachedAt).toISOString(), stale: true }
+      const fallbackCoins = includeAllPairs ? cachedNewPairs : cachedCoins
+      const fallbackTime = includeAllPairs ? cachedNewPairsAt : cachedAt
+      if (fallbackCoins && Date.now() - fallbackTime < staleCacheTtlMs) {
+        return { coins: fallbackCoins.slice(0, safeLimit), updatedAt: new Date(fallbackTime).toISOString(), stale: true }
       }
       throw error
     }
   }
 
-  pendingUpdate = updateTrendingCoins(maxTrendingCoins)
+  const update = updateTrendingCoins(maxTrendingCoins, includeAllPairs)
+  if (includeAllPairs) pendingNewPairsUpdate = update
+  else pendingUpdate = update
   try {
-    const coins = await pendingUpdate
-    return { coins: coins.slice(0, safeLimit), updatedAt: new Date(cachedAt).toISOString(), stale: false }
+    const coins = await update
+    const cacheTime = includeAllPairs ? cachedNewPairsAt : cachedAt
+    return { coins: coins.slice(0, safeLimit), updatedAt: new Date(cacheTime).toISOString(), stale: false }
   } catch (error) {
-    if (cachedCoins && Date.now() - cachedAt < staleCacheTtlMs) {
-      return { coins: cachedCoins.slice(0, safeLimit), updatedAt: new Date(cachedAt).toISOString(), stale: true }
+    const fallbackCoins = includeAllPairs ? cachedNewPairs : cachedCoins
+    const fallbackTime = includeAllPairs ? cachedNewPairsAt : cachedAt
+    if (fallbackCoins && Date.now() - fallbackTime < staleCacheTtlMs) {
+      return { coins: fallbackCoins.slice(0, safeLimit), updatedAt: new Date(fallbackTime).toISOString(), stale: true }
     }
     throw error
   } finally {
-    pendingUpdate = null
+    if (includeAllPairs) pendingNewPairsUpdate = null
+    else pendingUpdate = null
   }
+}
+
+export async function getTrendingMemecoins(limit = maxTrendingCoins) {
+  return getTrendingFeed(limit, false)
+}
+
+export async function getNewPairs(limit = maxTrendingCoins) {
+  return getTrendingFeed(limit, true)
 }

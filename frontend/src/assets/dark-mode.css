@@ -1672,6 +1672,12 @@
   color: #f0aaa1;
 }
 
+:root.dark-mode .detail-risk.risk-critical {
+  border-color: #743b45;
+  background: #3c2029;
+  color: #ff8290;
+}
+
 :root.dark-mode .chart-controls {
   color: #aab5a3;
 }
@@ -1823,6 +1829,11 @@
 :root.dark-mode .scanner-main .report-shell .verdict-chip.is-danger {
   background: #472329;
   color: #ff9da0;
+}
+
+:root.dark-mode .scanner-main .report-shell .verdict-chip.is-critical {
+  background: #51202b;
+  color: #ff8290;
 }
 
 :root.dark-mode .scanner-main .report-shell .verdict-chip.is-caution {
@@ -3262,4 +3273,86 @@
 :root.dark-mode .owner-data-note > strong,
 :root.dark-mode .owner-metrics article > strong small {
   color: #c4d99e;
+}
+
+:root.dark-mode .market-timeframes,
+:root.dark-mode .table-tools,
+:root.dark-mode .table-pagination {
+  border-color: #1b353e;
+  background: #09191f;
+  color: #9cb1b8;
+}
+
+:root.dark-mode .market-timeframes > span,
+:root.dark-mode .market-timeframes > small,
+:root.dark-mode .table-tools,
+:root.dark-mode .table-pagination {
+  color: #9cb1b8;
+}
+
+:root.dark-mode .market-timeframes button,
+:root.dark-mode .advanced-filter-toggle,
+:root.dark-mode .table-tools select,
+:root.dark-mode .table-pagination button {
+  border-color: #29444d;
+  background: #0d2027;
+  color: #d1dfe3;
+}
+
+:root.dark-mode .market-timeframes button.active,
+:root.dark-mode .advanced-filter-toggle span {
+  border-color: #4a7850;
+  background: #17352b;
+  color: #a7f18a;
+}
+
+:root.dark-mode .advanced-market-filters {
+  border-color: #1b353e;
+  background: #0c1d23;
+}
+
+:root.dark-mode .advanced-market-filters > label,
+:root.dark-mode .advanced-filter-actions span {
+  color: #9cb1b8;
+}
+
+:root.dark-mode .advanced-market-filters input,
+:root.dark-mode .advanced-market-filters select {
+  border-color: #29444d;
+  background: #09191f;
+  color: #e0eaec;
+}
+
+:root.dark-mode .advanced-filter-actions button,
+:root.dark-mode .active-filter-summary button {
+  border-color: #29444d;
+  background: #0d2027;
+  color: #d1dfe3;
+}
+
+:root.dark-mode .advanced-filter-actions button:first-child {
+  border-color: #52765c;
+  background: #17322d;
+  color: #e5f3df;
+}
+
+:root.dark-mode .active-filter-summary {
+  color: #9cb1b8;
+}
+
+:root.dark-mode .market-skeleton > span {
+  background: linear-gradient(90deg, #1a333b 25%, #294149 45%, #1a333b 65%);
+  background-size: 300% 100%;
+}
+
+:root.dark-mode .market-skeleton small {
+  color: #9cb1b8;
+}
+
+:root.dark-mode .quality-insufficient strong {
+  color: #9db0b5;
+}
+
+:root.dark-mode .risk-critical {
+  color: #ff6573;
 }

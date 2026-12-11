@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { getMarket, getMarketCoinDetails } from '../services/marketData.js'
-import { getTrendingMemecoinDetails, getTrendingMemecoins, refreshTrackedMemecoins } from '../services/trendingMemecoins.js'
+import { getNewPairs, getTrendingMemecoinDetails, getTrendingMemecoins, refreshTrackedMemecoins } from '../services/trendingMemecoins.js'
 import { getActivePromotions } from '../services/promotions.js'
 import { listCommunityTrackedTokens } from '../services/adminChat.js'
 
@@ -47,6 +47,25 @@ router.post('/trending/watchlist', watchlistMarketLimiter, async (request, respo
     const updates = await refreshTrackedMemecoins(tokens)
     response.set('Cache-Control', 'no-store')
     response.json({ updates, updatedAt: new Date().toISOString() })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.get('/trending/pairs', trendingLimiter, async (request, response, next) => {
+  const limit = parseLimit(request.query.limit, 100, 100)
+  if (limit === null) return response.status(400).json({ error: 'Limit must be a whole number from 1 to 100.' })
+
+  try {
+    const result = await getNewPairs(limit)
+    response.set('Cache-Control', 'public, max-age=15')
+    response.json({
+      coins: result.coins,
+      updatedAt: result.updatedAt,
+      windowDays: 30,
+      refreshSeconds: 30,
+      stale: result.stale,
+    })
   } catch (error) {
     next(error)
   }
@@ -103,24 +122,28 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       image: token.image,
       pairUrl: '',
       dex: 'Cobra Promotion',
-      ageHours: 0,
+      ageHours: null,
       priceUsd: null,
       marketCap: null,
       marketCapUsd: null,
-      change24h: 0,
-      liquidityUsd: 0,
-      volume24h: 0,
-      buys24h: 0,
-      sells24h: 0,
-      momentumScore: 0,
+      change5m: null,
+      change1h: null,
+      change6h: null,
+      change24h: null,
+      liquidityUsd: null,
+      volume24h: null,
+      buys24h: null,
+      sells24h: null,
+      momentumScore: null,
       qualityScore: null,
-      qualityTier: 'EARLY',
+      qualityTier: 'INSUFFICIENT',
+      qualityReasons: ['Market-feed data is unavailable for this promoted listing.'],
       momentumLabel: 'PROMOTED LISTING',
       promoted: true,
       promotedVerified: true,
       boostAmount: 0.5,
-      marketStatus: 'LIVE',
-      risk: { level: 'limited', label: 'Limited review', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Promotion does not replace an on-chain security review.'] },
+      marketStatus: 'UNAVAILABLE',
+      risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Promotion does not replace an on-chain security review.'] },
     }))
     const promotedKeys = new Set(promotedCoins.map(marketCoinKey))
     const communityTokens = (await listCommunityTrackedTokens())
@@ -135,22 +158,26 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       image: '',
       pairUrl: '',
       dex: 'Cobra Community',
-      ageHours: 0,
+      ageHours: null,
       priceUsd: null,
       marketCap: null,
       marketCapUsd: null,
-      change24h: 0,
-      liquidityUsd: 0,
-      volume24h: 0,
-      buys24h: 0,
-      sells24h: 0,
-      momentumScore: 0,
+      change5m: null,
+      change1h: null,
+      change6h: null,
+      change24h: null,
+      liquidityUsd: null,
+      volume24h: null,
+      buys24h: null,
+      sells24h: null,
+      momentumScore: null,
       qualityScore: null,
-      qualityTier: 'COMMUNITY',
+      qualityTier: 'INSUFFICIENT',
+      qualityReasons: ['Market-feed data is unavailable for this community-tracked token.'],
       momentumLabel: 'CHAT TRACKED',
       communityTracked: true,
       marketStatus: 'TRACKING',
-      risk: { level: 'unknown', label: 'Community detection', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Contract detected from public community chat. Verify the mint address.'] },
+      risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Contract detected from public community chat. Verify the mint address.'] },
     }))
     const includedKeys = new Set()
     const curatedCoins = [...promotedCoins, ...communityCoins].filter((coin) => {

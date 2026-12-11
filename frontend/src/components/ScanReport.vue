@@ -11,6 +11,7 @@ const orderedChecks = computed(() => {
 })
 
 const verdict = computed(() => {
+  if (props.report.summary.level === 'critical') return 'CRITICAL · HONEYPOT SIMULATION'
   if (props.report.summary.flaggedCount > 0) return 'NOT SAFE · HIGH RISK'
   if (props.report.summary.cautionCount > 0) {
     const cautions = props.report.checks.filter((check) => check.status === 'caution')
@@ -22,16 +23,17 @@ const verdict = computed(() => {
     return 'CAUTION · REVIEW SIGNALS'
   }
   if (props.report.summary.unknownCount > 0 || !props.report.security.available || !props.report.sources.market || props.report.sources.market === 'unavailable') return 'UNVERIFIED'
-  return 'SAFE · NO FLAGS FOUND'
+  return 'LOW REPORTED RISK · NO COVERED FLAGS'
 })
 
 const verdictClass = computed(() => {
+  if (props.report.summary.level === 'critical') return 'is-critical'
   if (props.report.summary.flaggedCount > 0) return 'is-danger'
   if (props.report.summary.cautionCount > 0) return 'is-caution'
   return verdict.value === 'UNVERIFIED' ? 'is-limited' : 'is-clear'
 })
 
-const verdictIcon = computed(() => verdictClass.value === 'is-danger' ? '×' : verdictClass.value === 'is-caution' ? '△' : verdictClass.value === 'is-clear' ? '✓' : '?')
+const verdictIcon = computed(() => verdictClass.value === 'is-critical' || verdictClass.value === 'is-danger' ? '×' : verdictClass.value === 'is-caution' ? '△' : verdictClass.value === 'is-clear' ? '✓' : '?')
 
 function formatUsd(value: number | null) {
   if (value === null) return '—'
@@ -61,7 +63,8 @@ function shortAddress(value: string) {
       <div class="count-danger"><strong>{{ report.summary.flaggedCount }}</strong><span>RED FLAGS</span></div>
       <div class="count-caution"><strong>{{ report.summary.cautionCount }}</strong><span>CAUTIONS</span></div>
       <div class="count-unknown"><strong>{{ report.summary.unknownCount }}</strong><span>UNKNOWN</span></div>
-      <p v-if="verdictClass === 'is-clear'">Safe means no covered checks found a flag. No scan can guarantee zero risk.</p>
+      <p v-if="verdictClass === 'is-clear'">No covered check reported a flag; many risks remain unmeasured. No scan can guarantee safety.</p>
+      <p v-else-if="verdictClass === 'is-critical'">A honeypot simulation reported critical behavior. Do not treat this token as safe.</p>
       <p v-else-if="verdictClass === 'is-danger'">High-risk findings were reported. Do not treat this token as safe.</p>
       <p v-else-if="verdictClass === 'is-caution'">Cautions need review, but are not confirmed red flags.</p>
       <p v-else>Unknown means the source did not return enough data. It is not a clean result.</p>
@@ -124,7 +127,7 @@ function shortAddress(value: string) {
 .report-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 23px 25px; border-bottom: 1px solid #e8eae4; }
 .report-token { display: flex; min-width: 0; align-items: center; gap: 14px; }.token-monogram { display: grid; width: 49px; height: 49px; flex: 0 0 auto; place-items: center; background: #e0f36a; color: #1d241d; font-family: Manrope, sans-serif; font-size: 20px; font-weight: 800; }
 .report-overline { color: #858b7f; font-family: 'DM Mono', monospace; font-size: 8px; letter-spacing: 1px; }.report-overline span { margin-left: 8px; color: #5c7054; }.report-token h2 { overflow: hidden; margin-top: 4px; color: #171c17; font-family: Manrope, sans-serif; font-size: 21px; text-overflow: ellipsis; white-space: nowrap; }.report-token h2 small { margin-left: 5px; color: #81877d; font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 400; }.report-token code { display: block; overflow: hidden; max-width: min(60vw, 500px); margin-top: 5px; color: #92978e; font-size: 9px; text-overflow: ellipsis; }
-.verdict-chip { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 8px 11px; font-size: 10px; font-weight: 700; }.verdict-icon { display: grid; width: 19px; height: 19px; flex: 0 0 auto; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 15px; font-weight: 800; line-height: 1; }.is-danger { background: #fae8e5; color: #b4372d; }.is-danger .verdict-icon { border-color: #b4372d; background: #b4372d; color: #fff; }.is-caution { background: #fbf0d9; color: #9b6a18; }.is-limited { background: #eceee8; color: #666e61; }.is-limited .verdict-icon { font-size: 11px; }.is-clear { background: #e7f1df; color: #466637; }.is-clear .verdict-icon { border-color: #466637; background: #466637; color: #fff; }
+.verdict-chip { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 8px 11px; font-size: 10px; font-weight: 700; }.verdict-icon { display: grid; width: 19px; height: 19px; flex: 0 0 auto; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 15px; font-weight: 800; line-height: 1; }.is-critical { background: #f5dce1; color: #842d38; }.is-critical .verdict-icon { border-color: #842d38; background: #842d38; color: #fff; }.is-danger { background: #fae8e5; color: #b4372d; }.is-danger .verdict-icon { border-color: #b4372d; background: #b4372d; color: #fff; }.is-caution { background: #fbf0d9; color: #9b6a18; }.is-limited { background: #eceee8; color: #666e61; }.is-limited .verdict-icon { font-size: 11px; }.is-clear { background: #e7f1df; color: #466637; }.is-clear .verdict-icon { border-color: #466637; background: #466637; color: #fff; }
 .report-counts { display: flex; align-items: center; gap: 0; padding: 14px 25px; border-bottom: 1px solid #e8eae4; background: #f8f9f5; }.report-counts > div { display: grid; min-width: 93px; gap: 2px; }.report-counts strong { font-family: Manrope, sans-serif; font-size: 20px; line-height: 1; }.report-counts span { color: #7e847b; font-family: 'DM Mono', monospace; font-size: 7px; letter-spacing: .6px; }.count-danger strong { color: #b43a31; }.count-caution strong { color: #aa741d; }.count-unknown strong { color: #737a70; }.report-counts p { margin-left: auto; color: #848b80; font-size: 9px; }
 .market-metrics { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid #e8eae4; }.market-metrics > div { display: grid; min-width: 0; gap: 7px; padding: 16px 20px; border-right: 1px solid #e8eae4; }.market-metrics > div:last-child { border-right: 0; }.market-metrics span { color: #858b81; font-family: 'DM Mono', monospace; font-size: 8px; letter-spacing: .5px; }.market-metrics strong { overflow: hidden; color: #20261f; font-family: Manrope, sans-serif; font-size: 16px; text-overflow: ellipsis; }
 .report-columns { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(250px, .8fr); }.signal-section { min-width: 0; border-right: 1px solid #e8eae4; }.report-section-head { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 20px; border-bottom: 1px solid #e8eae4; }.report-section-head > div > span { color: #8c9388; font-family: 'DM Mono', monospace; font-size: 7px; letter-spacing: .7px; }.report-section-head h3 { margin-top: 4px; color: #2b3129; font-family: Manrope, sans-serif; font-size: 13px; }.report-section-head > span { color: #969c91; font-family: 'DM Mono', monospace; font-size: 8px; }
@@ -227,6 +230,11 @@ function shortAddress(value: string) {
 :global(.dark-mode) .report-shell .verdict-chip.is-danger {
   background: #472329;
   color: #ff9da0;
+}
+
+:global(.dark-mode) .report-shell .verdict-chip.is-critical {
+  background: #51202b;
+  color: #ff8290;
 }
 
 :global(.dark-mode) .report-shell .verdict-chip.is-caution {

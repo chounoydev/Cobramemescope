@@ -441,7 +441,9 @@ export async function scanContract(input, { marketPairs, identityPairs } = {}) {
     },
     checks,
     summary: {
-      level: flaggedCount ? 'danger' : cautionCount ? 'caution' : unknownCount ? 'limited' : 'clear',
+      level: checks.some((check) => check.id === 'honeypot' && check.status === 'danger')
+        ? 'critical'
+        : flaggedCount ? 'danger' : cautionCount ? 'caution' : unknownCount ? 'limited' : 'clear',
       flaggedCount,
       cautionCount,
       unknownCount,

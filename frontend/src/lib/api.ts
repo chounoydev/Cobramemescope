@@ -30,22 +30,27 @@ export type TrendingMemecoin = {
   image: string
   pairUrl: string
   dex: string
-  ageHours: number
+  ageHours: number | null
   priceUsd: number | null
   marketCapUsd?: number | null
-  change24h: number
-  liquidityUsd: number
-  volume24h: number
-  buys24h: number
-  sells24h: number
-  momentumScore: number
-  qualityScore?: number
-  qualityTier?: 'STRONG' | 'WATCH' | 'EARLY'
+  change5m?: number | null
+  change1h?: number | null
+  change6h?: number | null
+  change24h: number | null
+  liquidityUsd: number | null
+  volume24h: number | null
+  buys24h: number | null
+  sells24h: number | null
+  momentumScore: number | null
+  qualityScore?: number | null
+  qualityReasons?: string[]
+  qualityTier?: 'STRONG' | 'WATCH' | 'EARLY' | 'INSUFFICIENT' | 'COMMUNITY'
   momentumLabel: string
   promoted: boolean
   promotedVerified?: boolean
   boostAmount: number
-  marketStatus?: 'LIVE' | 'BEARISH' | 'THIN LIQUIDITY' | 'UNAVAILABLE' | 'STALE'
+  marketStatus?: 'LIVE' | 'BEARISH' | 'THIN LIQUIDITY' | 'UNAVAILABLE' | 'STALE' | 'TRACKING'
+  communityTracked?: boolean
   marketUpdatedAt?: string
   watchStartedAt?: string
   watchStartPriceUsd?: number | null
@@ -53,7 +58,7 @@ export type TrendingMemecoin = {
   lastPriceAlertPercent?: number
   lastPriceAlertAt?: string
   risk: {
-    level: 'danger' | 'caution' | 'limited' | 'clear'
+    level: 'critical' | 'danger' | 'caution' | 'limited' | 'clear'
     label: string
     flaggedCount: number
     cautionCount: number
@@ -446,7 +451,7 @@ export type ContractScan = {
     holders: { address: string; percent: number | null; insider: boolean; tag: string }[]
   }
   checks: ScanCheck[]
-  summary: { level: 'danger' | 'caution' | 'limited' | 'clear'; flaggedCount: number; cautionCount: number; unknownCount: number }
+  summary: { level: 'critical' | 'danger' | 'caution' | 'limited' | 'clear'; flaggedCount: number; cautionCount: number; unknownCount: number }
   sources: { market: string; security: string }
   checkedAt: string
 }
@@ -518,6 +523,22 @@ export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoi
     windowDays: payload.windowDays || 30,
     refreshSeconds: payload.refreshSeconds || 60,
     excludedChange24h: payload.excludedChange24h ?? -20,
+    stale: payload.stale === true,
+  }
+}
+
+export async function fetchNewPairs(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; stale: boolean }> {
+  const response = await fetch(`${apiBaseUrl}/api/market/trending/pairs?limit=100`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(30_000),
+  })
+  const payload = await readApiResponse<{ coins?: TrendingMemecoin[]; updatedAt?: string; windowDays?: number; refreshSeconds?: number; stale?: boolean; error?: string }>(response, 'Could not load recently created pairs.')
+  if (!response.ok || !Array.isArray(payload.coins)) throw new Error(payload.error || 'Could not load recently created pairs.')
+  return {
+    coins: payload.coins,
+    updatedAt: payload.updatedAt || new Date().toISOString(),
+    windowDays: payload.windowDays || 30,
+    refreshSeconds: payload.refreshSeconds || 30,
     stale: payload.stale === true,
   }
 }
