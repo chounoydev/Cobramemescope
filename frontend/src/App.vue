@@ -1523,6 +1523,16 @@ async function installMemeScopeApp() {
     return
   }
 
+  if (isAndroidDevice) {
+    downloadAndroidApp()
+    return
+  }
+
+  if (isIosDevice) {
+    installMessage.value = 'In Safari, tap Share, then choose “Add to Home Screen.” Open the installed app to claim your reward.'
+    return
+  }
+
   if (installPrompt.value) {
     try {
       const prompt = installPrompt.value
@@ -1539,13 +1549,7 @@ async function installMemeScopeApp() {
     return
   }
 
-  if (isAndroidDevice) {
-    downloadAndroidApp()
-  } else if (isIosDevice) {
-    installMessage.value = 'In Safari, tap Share, then choose “Add to Home Screen.” Open the installed app to claim your reward.'
-  } else {
-    installMessage.value = 'Use your browser’s install icon or menu to add SHIBA RUG CHECKER, then open the installed app to claim your reward.'
-  }
+  installMessage.value = 'Use your browser’s install icon or menu to add SHIBA RUG CHECKER, then open the installed app to claim your reward.'
 }
 
 function downloadAndroidApp() {
@@ -2084,7 +2088,7 @@ onUnmounted(() => {
               :disabled="appRewardClaiming"
               @click="installMemeScopeApp"
             >
-              INSTALL APP · EARN {{ appRewardPoints.toLocaleString() }} POINTS
+              DOWNLOAD THE APPS
               <span aria-hidden="true">↓</span>
             </button>
             <p v-if="installMessage" class="mobile-install-message" role="status">{{ installMessage }}</p>

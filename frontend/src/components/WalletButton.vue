@@ -125,6 +125,7 @@ const network = ref('')
 const walletName = ref('')
 const walletType = ref<WalletType>('')
 const authType = ref('')
+const canLoadSolanaBalance = computed(() => authType.value === 'wallet' && walletType.value === 'solana' && Boolean(address.value))
 const errorMessage = ref('')
 const copied = ref(false)
 const connecting = ref(false)
@@ -679,7 +680,7 @@ function isAndroidBrowser() {
 }
 
 async function refreshSolBalance(token = sessionToken.value) {
-  if (!token || walletType.value !== 'solana') return false
+  if (!token || !canLoadSolanaBalance.value) return false
   balanceMessage.value = ''
   balanceLoading.value = true
   try {
@@ -1643,7 +1644,7 @@ onBeforeUnmount(() => {
           </div>
           <small v-if="trackingWalletMessage" class="tracking-wallet-status" role="status">{{ trackingWalletMessage }}</small>
         </section>
-        <div v-if="walletType === 'solana'" class="wallet-balance">
+        <div v-if="canLoadSolanaBalance" class="wallet-balance">
           <div><span>Solana balance</span><strong>{{ solBalance === null ? balanceMessage || 'Loading…' : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }).format(solBalance)} SOL` }}</strong></div>
           <button class="balance-refresh" type="button" :disabled="balanceLoading" aria-label="Refresh SOL balance" @click="refreshSolBalance()">↻</button>
         </div>

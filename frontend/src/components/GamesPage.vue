@@ -41,10 +41,12 @@ const maxConvertibleSrc = computed(() => {
 })
 const swapMode = ref<'points-to-src' | 'src-to-points'>('points-to-src')
 const converting = ref(false)
+const refreshingSrcBalance = ref(false)
 const conversionNotice = ref('')
 const conversionError = ref('')
 const conversionRequestId = ref('')
 const conversionRequestSignature = ref('')
+let srcBalanceRefreshId = 0
 const selectedGame = computed(() => games.value.find((game) => game.id === selectedGameId.value) || null)
 const selectedGameMeta = computed(() => gameCatalog.find((game) => game.id === selectedGameId.value) || gameCatalog[0] || {
   id: 'wheel',
@@ -179,6 +181,33 @@ function setMaxSrc() {
   clearConversionFeedback()
 }
 
+function cancelSrcBalanceRefresh() {
+  srcBalanceRefreshId += 1
+  refreshingSrcBalance.value = false
+}
+
+async function openSrcToPoints() {
+  swapMode.value = 'src-to-points'
+  clearConversionFeedback()
+  const token = props.token
+  if (!token || refreshingSrcBalance.value) return
+
+  const refreshId = ++srcBalanceRefreshId
+  refreshingSrcBalance.value = true
+  try {
+    const data = await fetchSrcConversion(token)
+    if (props.token !== token || refreshId !== srcBalanceRefreshId) return
+    srcBalance.value = data.srcBalance
+    totalPoints.value = data.totalPoints
+  } catch (cause) {
+    if (props.token === token && refreshId === srcBalanceRefreshId) {
+      conversionError.value = cause instanceof Error ? cause.message : 'Could not refresh your $SRC balance.'
+    }
+  } finally {
+    if (refreshId === srcBalanceRefreshId) refreshingSrcBalance.value = false
+  }
+}
+
 function maxMultiplierFor(game: CobraGameConfig) {
   return Math.max(
     game.normalChance > 0 ? game.normalMultiplier : 0,
@@ -253,6 +282,8 @@ async function loadGames() {
 }
 
 watch(() => props.token, (token) => {
+  srcBalanceRefreshId += 1
+  refreshingSrcBalance.value = false
   lastPlay.value = null
   pendingRequestId.value = ''
   void loadGames()
@@ -295,6 +326,7 @@ async function convertPoints() {
     conversionError.value = `You need ${formatPoints(amount)} points for this conversion.`
     return
   }
+  cancelSrcBalanceRefresh()
   const requestId = getConversionRequestId('points-to-src', amount)
   converting.value = true
   try {
@@ -328,10 +360,11 @@ async function swapSrcForPoints() {
     conversionError.value = 'Enter a whole $SRC amount of at least 1.'
     return
   }
-  if (amount > srcBalance.value) {
+  if (!refreshingSrcBalance.value && amount > srcBalance.value) {
     conversionError.value = `You only have ${formatPoints(srcBalance.value)} $SRC available.`
     return
   }
+  cancelSrcBalanceRefresh()
   const requestId = getConversionRequestId('src-to-points', amount)
   converting.value = true
   try {
@@ -451,7 +484,7 @@ async function play() {
       <div v-if="token" class="src-swap-panel">
         <div class="src-swap-tabs" role="tablist" aria-label="$SRC swap direction">
           <button type="button" role="tab" :aria-selected="swapMode === 'points-to-src'" :class="{ active: swapMode === 'points-to-src' }" @click="swapMode = 'points-to-src'; conversionNotice = ''; conversionError = ''">POINTS → $SRC</button>
-          <button type="button" role="tab" :aria-selected="swapMode === 'src-to-points'" :class="{ active: swapMode === 'src-to-points' }" @click="swapMode = 'src-to-points'; conversionNotice = ''; conversionError = ''">$SRC → POINTS</button>
+          <button type="button" role="tab" :aria-selected="swapMode === 'src-to-points'" :class="{ active: swapMode === 'src-to-points' }" @click="openSrcToPoints">$SRC → POINTS</button>
         </div>
         <form v-if="swapMode === 'points-to-src'" class="src-swap-form" @submit.prevent="convertPoints">
           <div class="src-swap-side">
@@ -459,7 +492,7 @@ async function play() {
             <div class="src-swap-value"><input id="src-conversion-amount" v-model.number="conversionAmount" type="number" min="30" step="30" :disabled="converting" @input="clearConversionFeedback" /><button class="src-max-button" type="button" aria-label="Use maximum convertible points" :disabled="converting || maxConvertiblePoints < 30" @click="setMaxPoints">MAX</button><span class="coin-value"><img src="/shiba-rug-checker-points-coin.png" alt="" />POINTS</span></div>
             <small>Balance: {{ formatPoints(totalPoints) }}</small>
           </div>
-          <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="swapMode = 'src-to-points'">⇅</button>
+          <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="openSrcToPoints">⇅</button>
           <div class="src-swap-side">
             <label>YOU RECEIVE</label>
             <div class="src-swap-value readonly"><strong>{{ formatPoints(Number(conversionAmount) >= 30 && Number.isInteger(Number(conversionAmount) / 30) ? Number(conversionAmount) / 30 : 0) }}</strong><span class="coin-value"><img src="/rug-checker-inu-coin.png" alt="" />$SRC</span></div>
@@ -470,7 +503,7 @@ async function play() {
           <div class="src-swap-side">
             <label for="src-reverse-amount">YOU SELL</label>
             <div class="src-swap-value"><input id="src-reverse-amount" v-model.number="reverseAmount" type="number" min="1" step="1" :disabled="converting" @input="clearConversionFeedback" /><button class="src-max-button" type="button" aria-label="Use maximum whole $SRC balance" :disabled="converting || maxConvertibleSrc < 1" @click="setMaxSrc">MAX</button><span class="coin-value"><img src="/rug-checker-inu-coin.png" alt="" />$SRC</span></div>
-            <small>Balance: {{ formatPoints(srcBalance) }}</small>
+            <small>Balance: {{ formatPoints(srcBalance) }}<span v-if="refreshingSrcBalance"> · Refreshing…</span></small>
           </div>
           <button class="src-swap-direction" type="button" aria-label="Switch swap direction" @click="swapMode = 'points-to-src'">⇅</button>
           <div class="src-swap-side">
@@ -478,7 +511,7 @@ async function play() {
             <div class="src-swap-value readonly"><strong>{{ formatPoints(Math.max(0, Number(reverseAmount) || 0) * 30) }}</strong><span class="coin-value"><img src="/shiba-rug-checker-points-coin.png" alt="" />POINTS</span></div>
             <small>Available instantly</small>
           </div>
-          <button class="src-swap-submit" type="submit" :disabled="converting || srcBalance < 1">{{ converting ? 'SWAPPING…' : 'SWAP $SRC' }}</button>
+          <button class="src-swap-submit" type="submit" :disabled="converting">{{ converting ? 'SWAPPING…' : 'SWAP $SRC' }}</button>
         </form>
       </div>
       <button v-else type="button" class="src-conversion-login" @click="emit('openLogin')">SIGN IN TO CONVERT</button>
