@@ -436,6 +436,12 @@ export async function scanContract(input, { marketPairs, identityPairs } = {}) {
       holderCount: chain === 'solana'
         ? holderCountOrNull(securityData?.totalHolders, securityData?.total_holders, securityData?.token?.holderCount, securityData?.token?.holder_count)
         : holderCountOrNull(securityData?.holder_count, securityData?.holderCount),
+      creatorAddress: chain === 'solana'
+        ? securityData?.creator || securityData?.token?.creator || null
+        : null,
+      developerPercent: chain === 'evm'
+        ? valuePercent(securityData?.creator_percent ?? securityData?.owner_percent)
+        : null,
       holders: chain === 'solana' && securityData ? (securityData.topHolders || securityData.holders || []).slice(0, 10).map((holder) => ({
         address: holder.owner || holder.address || '',
         percent: valuePercent(holder.pct ?? holder.percent),

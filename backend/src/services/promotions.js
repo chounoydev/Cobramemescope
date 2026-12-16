@@ -140,3 +140,31 @@ export async function getActivePromotions() {
   `)
   return result.rows
 }
+
+export async function getPaidPromotionsAwaitingApproval() {
+  await ensurePromotionTables()
+  const result = await query(`
+    SELECT id::TEXT AS id, name, symbol, mint_address AS address, image_url AS image,
+           website_url AS website, social_url AS social, description, days, currency,
+           price_sol AS price_amount, payment_signature AS payment_signature,
+           created_at, updated_at
+    FROM token_promotions
+    WHERE status = 'paid' AND payment_signature IS NOT NULL
+    ORDER BY updated_at ASC, id ASC
+  `)
+  return result.rows.map((row) => ({ ...row, price_amount: Number(row.price_amount) }))
+}
+
+export async function approvePaidPromotion(id) {
+  await ensurePromotionTables()
+  const result = await query(`
+    UPDATE token_promotions
+    SET status = 'listed',
+        listed_at = NOW(),
+        expires_at = NOW() + (days * INTERVAL '1 day'),
+        updated_at = NOW()
+    WHERE id = $1 AND status = 'paid' AND payment_signature IS NOT NULL
+    RETURNING id::TEXT AS id, name, symbol, mint_address AS address, expires_at
+  `, [id])
+  return result.rows[0] || null
+}

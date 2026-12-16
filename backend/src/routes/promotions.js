@@ -81,7 +81,8 @@ router.post('/:id/verify-payment', requireAuth, async (request, response, next) 
     const promotionResult = await query('SELECT * FROM token_promotions WHERE id = $1 AND identity_key = $2', [request.params.id, request.user.id])
     const promotion = promotionResult.rows[0]
     if (!promotion) return response.status(404).json({ error: 'Promotion not found.' })
-    if (promotion.status === 'listed') return response.json({ promotion, listed: true })
+    if (promotion.status === 'listed') return response.json({ promotion, listed: true, status: 'listed', pendingApproval: false })
+    if (promotion.status === 'paid') return response.json({ promotion, listed: false, status: 'paid', pendingApproval: true })
     const signature = String(request.body?.signature || '').trim()
     if (!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature)) {
       return response.status(400).json({ error: 'Enter the Solana transaction signature.' })
@@ -90,13 +91,12 @@ router.post('/:id/verify-payment', requireAuth, async (request, response, next) 
     if (used.rows.length) return response.status(409).json({ error: 'This transaction is already used by another promotion.' })
     const paid = await verifyPromotionPayment({ signature, currency: promotion.currency, expectedAmount: Number(promotion.price_sol) })
     if (!paid) return response.status(402).json({ error: 'Payment was not confirmed to the Cobra MemeScope treasury address.' })
-    const expiresAt = new Date(Date.now() + Number(promotion.days) * 24 * 60 * 60 * 1000)
     await query(`
       UPDATE token_promotions
-      SET payment_signature = $1, status = 'listed', listed_at = NOW(), expires_at = $2, updated_at = NOW()
-      WHERE id = $3`,
-    [signature, expiresAt, promotion.id])
-    response.json({ listed: true, expiresAt })
+      SET payment_signature = $1, status = 'paid', updated_at = NOW()
+      WHERE id = $2`,
+    [signature, promotion.id])
+    response.json({ listed: false, status: 'paid', pendingApproval: true })
   } catch (error) { next(error) }
 })
 

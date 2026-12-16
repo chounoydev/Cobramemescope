@@ -25,6 +25,7 @@
     "@lucide/vue": "^1.57.0",
     "@solana/web3.js": "^1.99.0",
     "bs58": "^6.0.0",
+    "lightweight-charts": "^4.2.3",
     "tweetnacl": "^1.0.3",
     "vue": "^3.5.42"
   },

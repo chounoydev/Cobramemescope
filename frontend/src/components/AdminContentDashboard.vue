@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   addStaffWallet,
   awardAdminPoints,
+  approveAdminPaidPromotion,
   banAdminUser,
   deleteLandingEvent,
   deleteStaffWallet,
@@ -10,6 +11,7 @@ import {
   fetchAdminInviteLeaderboard,
   fetchAdminGameConfigs,
   fetchAdminPointAwards,
+  fetchAdminPaidPromotions,
   fetchAdminStaff,
   fetchAdminUsers,
   fetchSiteTheme,
@@ -32,15 +34,17 @@ import {
   type SeasonalTheme,
   type CobraTask,
   type StaffWallet,
+  type AdminPaidPromotion,
 } from '../lib/api'
 
 const props = defineProps<{ token: string; role: 'owner' | 'staff' }>()
 const emit = defineEmits<{ 'theme-updated': [theme: SeasonalTheme] }>()
-type AdminContentSection = 'events' | 'appearance' | 'staff' | 'invites' | 'users' | 'rewards'
+type AdminContentSection = 'events' | 'appearance' | 'staff' | 'invites' | 'users' | 'rewards' | 'promotions'
 
 const events = ref<LandingEvent[]>([])
 const staff = ref<StaffWallet[]>([])
 const users = ref<AdminUser[]>([])
+const paidPromotions = ref<AdminPaidPromotion[]>([])
 const inviteLeaders = ref<AdminInviteLeader[]>([])
 const activeSection = ref<AdminContentSection>('events')
 const siteTheme = ref<SeasonalTheme>('new-year')
@@ -63,6 +67,10 @@ const userTotal = ref(0)
 const usersLoading = ref(false)
 const userError = ref('')
 const userNotice = ref('')
+const promotionReviewError = ref('')
+const promotionReviewNotice = ref('')
+const promotionsLoading = ref(false)
+const approvingPromotionId = ref('')
 const inviteSearch = ref('')
 const inviteOffset = ref(0)
 const inviteTotal = ref(0)
@@ -402,6 +410,40 @@ async function loadInviteLeaderboard(offset = 0) {
   }
 }
 
+async function loadPaidPromotions() {
+  promotionsLoading.value = true
+  promotionReviewError.value = ''
+  promotionReviewNotice.value = ''
+  try {
+    paidPromotions.value = await fetchAdminPaidPromotions(props.token)
+  } catch (cause) {
+    promotionReviewError.value = cause instanceof Error ? cause.message : 'Could not load paid promotion submissions.'
+  } finally {
+    promotionsLoading.value = false
+  }
+}
+
+function openPromotionSection() {
+  activeSection.value = 'promotions'
+  void loadPaidPromotions()
+}
+
+async function approvePromotion(promotion: AdminPaidPromotion) {
+  if (approvingPromotionId.value || !window.confirm(`Approve ${promotion.name} (${promotion.symbol}) for its paid ${promotion.days}-day Market Tape placement?`)) return
+  approvingPromotionId.value = promotion.id
+  promotionReviewError.value = ''
+  promotionReviewNotice.value = ''
+  try {
+    await approveAdminPaidPromotion(props.token, promotion.id)
+    paidPromotions.value = paidPromotions.value.filter((entry) => entry.id !== promotion.id)
+    promotionReviewNotice.value = `${promotion.name} was approved and pinned to the top of the Market Tape.`
+  } catch (cause) {
+    promotionReviewError.value = cause instanceof Error ? cause.message : 'Could not approve this paid promotion.'
+  } finally {
+    approvingPromotionId.value = ''
+  }
+}
+
 async function refreshRewardPanel() {
   if (rewardRefreshInProgress || gameConfigSavingId.value || pointAwardSaving.value) return
   rewardRefreshInProgress = true
@@ -624,6 +666,8 @@ onMounted(() => {
       void loadUsers(userOffset.value, true)
     } else if (activeSection.value === 'rewards') {
       void refreshRewardPanel()
+    } else if (activeSection.value === 'promotions' && !promotionsLoading.value && !approvingPromotionId.value) {
+      void loadPaidPromotions()
     }
   }, 30_000)
 })
@@ -639,7 +683,7 @@ onUnmounted(() => {
       <div>
         <div class="admin-content-eyebrow"><span></span> PRIVATE CONSOLE <b>/</b> {{ role === 'owner' ? 'OWNER' : 'STAFF' }}</div>
         <h1 id="content-admin-title">Admin workspace<em>.</em></h1>
-        <p>Manage public content, site appearance, and editor access.</p>
+        <p>Manage public content, paid token promotion reviews, site appearance, and editor access.</p>
       </div>
       <button type="button" class="admin-refresh" :disabled="loading" aria-label="Refresh dashboard data" @click="loadDashboard">↻</button>
     </header>
@@ -655,7 +699,32 @@ onUnmounted(() => {
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'invites' }" :aria-current="activeSection === 'invites' ? 'page' : undefined" @click="openInviteSection"><span>04</span> Invite leaderboard</button>
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'users' }" :aria-current="activeSection === 'users' ? 'page' : undefined" @click="openUserSection('users')"><span>05</span> User directory</button>
         <button type="button" :class="{ active: activeSection === 'rewards' }" :aria-current="activeSection === 'rewards' ? 'page' : undefined" @click="openRewardsSection"><span>06</span> SHIBA RUG CHECKER points</button>
+        <button type="button" :class="{ active: activeSection === 'promotions' }" :aria-current="activeSection === 'promotions' ? 'page' : undefined" @click="openPromotionSection"><span>07</span> Paid token promotions</button>
       </nav>
+
+      <section v-if="activeSection === 'promotions'" class="admin-users-section" aria-labelledby="admin-promotions-title">
+        <div class="admin-section-head">
+          <div><span>PAYMENT VERIFIED · ADMIN REVIEW REQUIRED</span><h2 id="admin-promotions-title">Paid token promotions <small>{{ paidPromotions.length }}</small></h2></div>
+          <button type="button" class="admin-primary" :disabled="promotionsLoading || Boolean(approvingPromotionId)" @click="loadPaidPromotions">{{ promotionsLoading ? 'LOADING…' : 'REFRESH QUEUE' }}</button>
+        </div>
+        <p class="admin-staff-note">Only promotions with verified payment appear here. Approval starts the purchased listing period and pins the token to the top of the Market Tape. Promotion is not a safety endorsement.</p>
+        <p v-if="promotionReviewError" class="admin-message admin-error" role="alert">{{ promotionReviewError }}</p>
+        <p v-else-if="promotionReviewNotice" class="admin-message admin-notice" role="status">{{ promotionReviewNotice }}</p>
+        <div v-if="promotionsLoading && paidPromotions.length === 0" class="admin-empty">Loading paid submissions…</div>
+        <article v-for="promotion in paidPromotions" :key="promotion.id" class="admin-event-row admin-paid-promotion">
+          <img v-if="promotion.image" :src="promotion.image" :alt="`${promotion.name} token logo`" />
+          <div v-else class="admin-event-placeholder">{{ promotion.symbol.slice(0, 2) }}</div>
+          <div class="admin-event-copy">
+            <span>{{ promotion.days }} DAYS · {{ promotion.price_amount }} {{ promotion.currency }} · PAID</span>
+            <strong>{{ promotion.name }} ({{ promotion.symbol }})</strong>
+            <small>{{ promotion.description }} · Mint {{ shortAddress(promotion.address) }} · Payment {{ shortAddress(promotion.payment_signature) }}</small>
+          </div>
+          <div class="admin-row-actions">
+            <button type="button" class="admin-primary" :disabled="Boolean(approvingPromotionId)" @click="approvePromotion(promotion)">{{ approvingPromotionId === promotion.id ? 'APPROVING…' : 'APPROVE & LIST' }}</button>
+          </div>
+        </article>
+        <p v-if="!promotionsLoading && paidPromotions.length === 0" class="admin-empty">No verified paid promotions are waiting for approval.</p>
+      </section>
 
       <section v-if="activeSection === 'rewards'" class="admin-theme-panel" aria-labelledby="admin-rewards-title">
         <div class="admin-section-head">

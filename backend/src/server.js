@@ -22,6 +22,7 @@ import communityRoutes from './routes/community.js'
 import { isAllowedFrontendOrigin } from './utils/frontendOrigins.js'
 import { fileURLToPath } from 'node:url'
 import { processScheduledAccountDeletions } from './services/accountDeletion.js'
+import { collectMarketHistorySnapshot } from './services/marketHistoryWorker.js'
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT_EXCEPTION')
@@ -59,9 +60,12 @@ app.get('/api/health', async (_request, response) => {
   try {
     const result = await pool.query(`
       SELECT to_regclass('public.users') AS users_table,
-             to_regclass('public.user_profiles') AS profiles_table
+             to_regclass('public.user_profiles') AS profiles_table,
+             to_regclass('public.market_price_snapshots') AS market_snapshots_table,
+             to_regclass('public.market_history_tracked_tokens') AS market_history_tokens_table
     `)
-    if (!result.rows[0]?.users_table || !result.rows[0]?.profiles_table) {
+    if (!result.rows[0]?.users_table || !result.rows[0]?.profiles_table
+      || !result.rows[0]?.market_snapshots_table || !result.rows[0]?.market_history_tokens_table) {
       return response.status(503).json({
         status: 'error',
         database: 'connected',
@@ -125,6 +129,40 @@ app.get('/api/cron/account-deletions', async (request, response, next) => {
     next(error)
   }
 })
+app.get('/api/cron/market-history', async (request, response, next) => {
+  if (
+    process.env.VERCEL !== '1'
+    || !request.get('user-agent')?.startsWith('vercel-cron/')
+    || request.get('x-vercel-cron-schedule') !== '*/5 * * * *'
+  ) {
+    return response.status(404).json({ error: 'Not found.' })
+  }
+
+  const cronSecret = process.env.CRON_SECRET
+  if (!cronSecret) {
+    return response.status(503).json({ error: 'CRON_SECRET is not configured in the backend environment.' })
+  }
+  if (!process.env.DATABASE_URL) {
+    return response.status(503).json({ error: 'DATABASE_URL is not configured in the backend environment.' })
+  }
+
+  const authorization = request.get('authorization') || ''
+  const token = authorization.match(/^Bearer (.+)$/i)?.[1]
+  if (!token) return response.status(401).json({ error: 'A valid cron authorization header is required.' })
+
+  const tokenBuffer = Buffer.from(token)
+  const secretBuffer = Buffer.from(cronSecret)
+  if (tokenBuffer.length !== secretBuffer.length || !timingSafeEqual(tokenBuffer, secretBuffer)) {
+    return response.status(401).json({ error: 'A valid cron authorization header is required.' })
+  }
+
+  try {
+    const result = await collectMarketHistorySnapshot()
+    response.json({ status: 'ok', ...result })
+  } catch (error) {
+    next(error)
+  }
+})
 app.use('/api/auth', authRoutes)
 app.use('/api/market', marketRoutes)
 app.use('/api/watchlist', watchlistRoutes)
@@ -182,15 +220,30 @@ if (process.env.VERCEL !== '1') {
       console.error('Scheduled account deletion processing failed:', error.message)
     })
   }, 60_000)
+  const marketHistoryWorkerEnabled = process.env.NODE_ENV === 'production'
+    || process.env.ENABLE_LOCAL_MARKET_HISTORY_WORKER === 'true'
+  const marketHistoryInterval = setInterval(() => {
+    if (!process.env.DATABASE_URL || !marketHistoryWorkerEnabled) return
+    void collectMarketHistorySnapshot().catch((error) => {
+      console.error('Scheduled market history collection failed:', error.message)
+    })
+  }, 5 * 60 * 1000)
   accountDeletionInterval.unref()
+  marketHistoryInterval.unref()
   if (process.env.DATABASE_URL && accountDeletionWorkerEnabled) {
     void processScheduledAccountDeletions().catch((error) => {
       console.error('Initial scheduled account deletion processing failed:', error.message)
     })
   }
+  if (process.env.DATABASE_URL && marketHistoryWorkerEnabled) {
+    void collectMarketHistorySnapshot().catch((error) => {
+      console.error('Initial market history collection failed:', error.message)
+    })
+  }
 
   async function shutdown() {
     clearInterval(accountDeletionInterval)
+    clearInterval(marketHistoryInterval)
     server.close(async () => {
       await pool.end()
       process.exit(0)

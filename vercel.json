@@ -40,7 +40,7 @@
   ],
   "headers": [
     {
-      "source": "/downloads/SHIBA-RUG-CHECKER-v1.19.apk",
+      "source": "/downloads/SHIBA-RUG-CHECKER-v1.21.apk",
       "headers": [
         {
           "key": "Content-Type",
@@ -65,6 +65,10 @@
     {
       "path": "/api/cron/account-deletions",
       "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/cron/market-history",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

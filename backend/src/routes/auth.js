@@ -2,8 +2,9 @@ import express, { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { rateLimit } from 'express-rate-limit'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { pool, query } from '../db.js'
+import { isPasswordResetEmailConfigured, sendPasswordResetEmail } from '../services/passwordResetEmail.js'
 import { createEvmWalletChallenge, createWalletChallenge, verifyEvmWalletChallenge, verifyWalletChallenge } from '../services/walletAuth.js'
 import { isAllowedFrontendOrigin } from '../utils/frontendOrigins.js'
 import { requireAuth, requireAuthAllowPendingDeletion, requireEmailAuth } from '../middleware/auth.js'
@@ -57,7 +58,47 @@ const usernameAvailabilityLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
 })
+const passwordResetRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many password reset requests. Please wait 15 minutes and try again.' },
+})
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many password reset attempts. Please wait 15 minutes and try again.' },
+})
 let profileTableSetup
+let passwordResetTableSetup
+
+async function ensurePasswordResetTable() {
+  if (!passwordResetTableSetup) {
+    passwordResetTableSetup = query(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        used_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `).then(() => query(`
+      CREATE INDEX IF NOT EXISTS password_reset_tokens_user_id_idx
+      ON password_reset_tokens (user_id)
+    `)).then(() => query(`
+      CREATE INDEX IF NOT EXISTS password_reset_tokens_expires_at_idx
+      ON password_reset_tokens (expires_at)
+    `)).catch((error) => {
+      passwordResetTableSetup = undefined
+      throw error
+    })
+  }
+  await passwordResetTableSetup
+}
 
 async function ensureProfileTable() {
   if (!profileTableSetup) {
@@ -256,6 +297,110 @@ router.post('/login', requireJwtSecret, authLimiter, async (request, response, n
     response.json({ token: createToken(user), user: { id: user.id, email: user.email } })
   } catch (error) {
     next(error)
+  }
+})
+
+router.post('/password/forgot', passwordResetRequestLimiter, async (request, response, next) => {
+  const email = String(request.body?.email || '').trim().toLowerCase()
+  const origin = request.get('origin')
+  if (!origin || !isAllowedFrontendOrigin(origin)) {
+    return response.status(403).json({ error: 'Password reset is not allowed from this origin.' })
+  }
+  const publicAppUrl = process.env.PASSWORD_RESET_PUBLIC_URL?.trim() || origin
+  let publicAppOrigin
+  try {
+    const parsedPublicUrl = new URL(publicAppUrl)
+    if (
+      parsedPublicUrl.username
+      || parsedPublicUrl.password
+      || parsedPublicUrl.pathname !== '/'
+      || parsedPublicUrl.search
+      || parsedPublicUrl.hash
+      || (process.env.NODE_ENV === 'production' && parsedPublicUrl.protocol !== 'https:')
+    ) {
+      throw new Error('Invalid public app URL.')
+    }
+    publicAppOrigin = parsedPublicUrl.origin
+  } catch {
+    return response.status(503).json({ error: 'Password reset email is temporarily unavailable. Please try again later.' })
+  }
+  if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254) {
+    return response.status(400).json({ error: 'Enter the email address associated with your account.' })
+  }
+  if (!isPasswordResetEmailConfigured()) {
+    return response.status(503).json({ error: 'Password reset email is temporarily unavailable. Please try again later.' })
+  }
+
+  try {
+    await ensurePasswordResetTable()
+    await query("DELETE FROM password_reset_tokens WHERE expires_at <= NOW() OR used_at <= NOW() - INTERVAL '1 day'")
+    const userResult = await query('SELECT id FROM users WHERE LOWER(email) = $1', [email])
+    const user = userResult.rows[0]
+    if (user) {
+      const token = randomBytes(32).toString('hex')
+      const tokenHash = createHash('sha256').update(token).digest('hex')
+      await query(
+        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
+        [user.id, tokenHash],
+      )
+      const resetUrl = new URL('/markets', publicAppOrigin)
+      resetUrl.hash = new URLSearchParams({ 'password-reset': token }).toString()
+      try {
+        await sendPasswordResetEmail(email, resetUrl.toString())
+      } catch (error) {
+        await query('DELETE FROM password_reset_tokens WHERE token_hash = $1 AND used_at IS NULL', [tokenHash])
+        console.error('Password reset email delivery failed:', error.message)
+        return response.status(503).json({ error: 'Could not deliver the password reset email. Please try again later.' })
+      }
+    }
+    response.status(202).json({ message: 'If an account exists for that email, a password reset link has been sent.' })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.post('/password/reset', passwordResetLimiter, async (request, response, next) => {
+  const token = String(request.body?.token || '')
+  const password = String(request.body?.password || '')
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    return response.status(400).json({ error: 'This password reset link is invalid or expired. Request a new one.' })
+  }
+  if (password.length < 10 || password.length > 128) {
+    return response.status(400).json({ error: 'Choose a password between 10 and 128 characters.' })
+  }
+
+  let client
+  try {
+    await ensurePasswordResetTable()
+    client = await pool.connect()
+    const passwordHash = await bcrypt.hash(password, 12)
+    const tokenHash = createHash('sha256').update(token).digest('hex')
+    await client.query('BEGIN')
+    const result = await client.query(
+      `UPDATE password_reset_tokens
+       SET used_at = NOW()
+       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+       RETURNING user_id`,
+      [tokenHash],
+    )
+    const userId = result.rows[0]?.user_id
+    if (!userId) {
+      await client.query('ROLLBACK')
+      return response.status(400).json({ error: 'This password reset link is invalid or expired. Request a new one.' })
+    }
+    await client.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash])
+    await client.query(
+      'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+      [userId],
+    )
+    await client.query('COMMIT')
+    response.json({ message: 'Your password has been updated. You can now sign in.' })
+  } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => undefined)
+    next(error)
+  } finally {
+    client?.release()
   }
 })
 

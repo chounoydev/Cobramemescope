@@ -18,6 +18,8 @@ import {
   loginWithEmail,
   recordWalletConnection,
   registerWithEmail,
+  requestPasswordReset,
+  resetPassword,
   requestTrackedWalletChallenge,
   requestEvmWalletChallenge,
   requestWalletChallenge,
@@ -170,10 +172,13 @@ const emailPassword = ref('')
 const confirmPassword = ref('')
 const showEmailPassword = ref(false)
 const showConfirmPassword = ref(false)
-const emailMode = ref<'signin' | 'signup'>('signup')
-const authView = ref<'signin' | 'signup' | 'wallet'>('signup')
+const emailMode = ref<'signin' | 'signup'>('signin')
+const authView = ref<'signin' | 'signup' | 'wallet' | 'forgot' | 'reset'>('signin')
 const usernameAvailability = ref<'idle' | 'checking' | 'available' | 'taken' | 'unavailable'>('idle')
 const emailBusy = ref(false)
+const authNotice = ref('')
+const passwordResetToken = ref('')
+const passwordResetRequested = ref(false)
 const moreWallets = ref(false)
 const recentWalletKeys = ref<string[]>([])
 const providerRefreshVersion = ref(0)
@@ -1143,6 +1148,46 @@ async function finishEmailAuth() {
   }
 }
 
+async function sendPasswordResetLink() {
+  if (emailBusy.value) return
+  emailBusy.value = true
+  errorMessage.value = ''
+  authNotice.value = ''
+  try {
+    await requestPasswordReset(emailAddress.value)
+    passwordResetRequested.value = true
+    authNotice.value = 'If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.'
+  } catch (error) {
+    errorMessage.value = readableError(error)
+  } finally {
+    emailBusy.value = false
+  }
+}
+
+async function finishPasswordReset() {
+  if (emailBusy.value) return
+  errorMessage.value = ''
+  authNotice.value = ''
+  if (emailPassword.value !== confirmPassword.value) {
+    errorMessage.value = 'The passwords do not match.'
+    return
+  }
+  emailBusy.value = true
+  try {
+    await resetPassword(passwordResetToken.value, emailPassword.value)
+    emailPassword.value = ''
+    confirmPassword.value = ''
+    passwordResetToken.value = ''
+    emailMode.value = 'signin'
+    authView.value = 'signin'
+    authNotice.value = 'Your password has been updated. Sign in with your new password.'
+  } catch (error) {
+    errorMessage.value = readableError(error)
+  } finally {
+    emailBusy.value = false
+  }
+}
+
 function resetUsernameAvailability() {
   usernameAvailabilityRequest++
   usernameAvailability.value = 'idle'
@@ -1167,18 +1212,16 @@ async function checkSignupUsername(username = signupUsername.value.trim()): Prom
   }
 }
 
-function toggleEmailMode() {
-  emailMode.value = emailMode.value === 'signin' ? 'signup' : 'signin'
-  authView.value = emailMode.value
-  resetUsernameAvailability()
-}
-
-function showAuthView(view: 'signin' | 'signup' | 'wallet') {
+function showAuthView(view: 'signin' | 'signup' | 'wallet' | 'forgot') {
   authView.value = view
   if (view === 'signin' || view === 'signup') {
     emailMode.value = view
     resetUsernameAvailability()
+  } else if (view === 'forgot') {
+    emailMode.value = 'signin'
   }
+  authNotice.value = ''
+  if (view === 'forgot') passwordResetRequested.value = false
   errorMessage.value = ''
 }
 
@@ -1442,7 +1485,10 @@ function handleCountryChange(event: Event) {
 let accountStatusTimer: number | undefined
 
 onMounted(() => {
-  readReferralCode()
+  if (readReferralCode()) {
+    emailMode.value = 'signup'
+    authView.value = 'signup'
+  }
   window.addEventListener(openLoginEventName, handleOpenLoginRequest)
   window.addEventListener('cobra:points-updated', refreshSrcBalance)
   void refreshSrcBalance()
@@ -1453,6 +1499,18 @@ onMounted(() => {
     sessionStorage.setItem(phantomBrowserHandoffKey, '1')
     callbackUrl.searchParams.delete(phantomBrowserHandoffParameter)
     window.history.replaceState(window.history.state, '', callbackUrl)
+    dialogOpen.value = true
+  }
+  const resetFragment = new URLSearchParams(callbackUrl.hash.slice(1))
+  const resetToken = callbackUrl.searchParams.get('password-reset') || resetFragment.get('password-reset')
+  if (resetToken) {
+    callbackUrl.searchParams.delete('password-reset')
+    resetFragment.delete('password-reset')
+    callbackUrl.hash = resetFragment.toString()
+    window.history.replaceState(window.history.state, '', callbackUrl)
+    passwordResetToken.value = /^[a-f0-9]{64}$/.test(resetToken) ? resetToken : ''
+    emailMode.value = 'signin'
+    authView.value = 'reset'
     dialogOpen.value = true
   }
   window.addEventListener('eip6963:announceProvider', handleAnnouncedEvmWallet)
@@ -1503,7 +1561,7 @@ onBeforeUnmount(() => {
             <span><strong>SHIBA RUG</strong><small>CHECKER</small></span>
           </div>
           <span class="dialog-eyebrow">{{ settingsMode ? 'ACCOUNT PREFERENCES' : profileSetup ? 'YOUR PROFILE' : 'SHIBA RUG CHECKER ACCOUNT' }}</span>
-          <h2 id="wallet-dialog-title" :class="{ 'connected-title': address && !profileSetup }">{{ settingsMode ? 'Settings' : profileSetup ? (username ? 'Edit your profile' : 'Choose a username') : address ? 'Account connected' : authView === 'wallet' ? 'Connect Your Wallet' : authView === 'signup' ? 'Create your account' : 'Welcome back' }}</h2>
+          <h2 id="wallet-dialog-title" :class="{ 'connected-title': address && !profileSetup }">{{ settingsMode ? 'Settings' : profileSetup ? (username ? 'Edit your profile' : 'Choose a username') : address ? 'Account connected' : authView === 'wallet' ? 'Connect Your Wallet' : authView === 'signup' ? 'Create your account' : authView === 'forgot' ? 'Reset your password' : authView === 'reset' ? 'Choose a new password' : 'Welcome back' }}</h2>
         </div>
         <div class="dialog-header-actions">
           <button v-if="settingsMode && !deletionScheduledAt" class="settings-back-button" type="button" @click="settingsMode = false">‹ Profile</button>
@@ -1695,8 +1753,42 @@ onBeforeUnmount(() => {
           <button class="email-mode wallet-email-back" type="button" @click="showAuthView('signin')">Back to email sign in</button>
         </template>
 
+        <template v-else-if="authView === 'forgot'">
+          <p class="dialog-description">Enter your account email and we’ll send you a secure link to choose a new password.</p>
+          <div v-if="passwordResetRequested" class="auth-notice" role="status">{{ authNotice }}</div>
+          <form v-else class="email-form" @submit.prevent="sendPasswordResetLink">
+            <label for="reset-email-address">EMAIL ADDRESS</label>
+            <input id="reset-email-address" v-model="emailAddress" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" required />
+            <button class="email-submit" type="submit" :disabled="emailBusy"><span>{{ emailBusy ? 'Sending…' : 'Send reset link' }}</span><span aria-hidden="true">{{ emailBusy ? '◌' : '→' }}</span></button>
+          </form>
+          <button class="email-mode" type="button" @click="showAuthView('signin')">‹ Back to sign in</button>
+        </template>
+
+        <template v-else-if="authView === 'reset'">
+          <p class="dialog-description">Choose a new password for your account. Reset links expire after 30 minutes.</p>
+          <form v-if="passwordResetToken" class="email-form" @submit.prevent="finishPasswordReset">
+            <label for="new-password">NEW PASSWORD</label>
+            <div class="password-field">
+              <input id="new-password" v-model="emailPassword" :type="showEmailPassword ? 'text' : 'password'" autocomplete="new-password" minlength="10" maxlength="128" placeholder="At least 10 characters" required />
+              <button type="button" :aria-label="showEmailPassword ? 'Hide password' : 'Show password'" :aria-pressed="showEmailPassword" @click="showEmailPassword = !showEmailPassword">{{ showEmailPassword ? 'Hide' : 'Show' }}</button>
+            </div>
+            <label for="reset-confirm-password">CONFIRM NEW PASSWORD</label>
+            <div class="password-field">
+              <input id="reset-confirm-password" v-model="confirmPassword" :type="showConfirmPassword ? 'text' : 'password'" autocomplete="new-password" minlength="10" maxlength="128" placeholder="Enter your new password again" required />
+              <button type="button" :aria-label="showConfirmPassword ? 'Hide confirmed password' : 'Show confirmed password'" :aria-pressed="showConfirmPassword" @click="showConfirmPassword = !showConfirmPassword">{{ showConfirmPassword ? 'Hide' : 'Show' }}</button>
+            </div>
+            <button class="email-submit" type="submit" :disabled="emailBusy"><span>{{ emailBusy ? 'Updating…' : 'Update password' }}</span><span aria-hidden="true">{{ emailBusy ? '◌' : '→' }}</span></button>
+          </form>
+          <div v-else class="auth-notice" role="status">This reset link is incomplete. Request a new password reset link to continue.</div>
+          <button class="email-mode" type="button" @click="showAuthView('forgot')">Request a new reset link</button>
+        </template>
+
         <template v-else>
         <p class="dialog-description">{{ authView === 'signup' ? 'Join SHIBA RUG CHECKER and be part of the fastest growing memecoin community.' : 'Sign in to continue to your account.' }}</p>
+        <div class="auth-mode-switch" role="group" aria-label="Choose sign-in or sign-up">
+          <button type="button" :class="{ active: authView === 'signin' }" :aria-pressed="authView === 'signin'" @click="showAuthView('signin')">Sign in</button>
+          <button type="button" :class="{ active: authView === 'signup' }" :aria-pressed="authView === 'signup'" @click="showAuthView('signup')">Create account</button>
+        </div>
         <div class="auth-form-intro">
           <span class="auth-form-mark" aria-hidden="true">{{ authView === 'signup' ? '+' : '✓' }}</span>
           <div><strong>{{ authView === 'signup' ? 'Start with your email' : 'Secure &amp; protected' }}</strong><small>{{ authView === 'signup' ? 'Your account keeps your watchlist and profile in sync.' : 'Your account is protected by advanced security measures.' }}</small></div>
@@ -1717,6 +1809,7 @@ onBeforeUnmount(() => {
             <input id="email-password" v-model="emailPassword" :type="showEmailPassword ? 'text' : 'password'" :autocomplete="emailMode === 'signup' ? 'new-password' : 'current-password'" minlength="10" maxlength="128" placeholder="At least 10 characters" required />
             <button type="button" :aria-label="showEmailPassword ? 'Hide password' : 'Show password'" :aria-pressed="showEmailPassword" @click="showEmailPassword = !showEmailPassword">{{ showEmailPassword ? 'Hide' : 'Show' }}</button>
           </div>
+          <button v-if="authView === 'signin'" class="forgot-password-link" type="button" @click="showAuthView('forgot')">Forgot password?</button>
           <template v-if="emailMode === 'signup'">
             <label for="confirm-password">CONFIRM PASSWORD</label>
             <div class="password-field">
@@ -1725,9 +1818,9 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <button class="email-submit" type="submit" :disabled="emailBusy"><span>{{ emailBusy ? 'Please wait…' : authView === 'signup' ? 'Create account' : 'Sign in' }}</span><span aria-hidden="true">{{ emailBusy ? '◌' : '→' }}</span></button>
-          <button class="email-mode" type="button" @click="toggleEmailMode">{{ authView === 'signin' ? 'New to SHIBA RUG CHECKER? Create an account' : 'Already have an account? Sign in' }}</button>
         </form>
 
+        <div v-if="authNotice" class="auth-notice" role="status">{{ authNotice }}</div>
         <p class="account-note">Your email account and a connected crypto wallet are separate sign-in methods.</p>
         <button class="wallet-connect-switch" type="button" @click="showAuthView('wallet')"><span aria-hidden="true">◈</span> Connect Wallet <span aria-hidden="true">›</span></button>
         </template>
@@ -1913,52 +2006,63 @@ onBeforeUnmount(() => {
 .profile-preview small,.profile-form small { color: #999; font-size: 11px; }
 .profile-form { display: grid; gap: 9px; }
 .wallet-error { margin: 12px 0 0; padding: 10px 12px; border: 1px solid #633b36; border-radius: 9px; background: #281c1a; color: #ffb6a9; font-size: 12px; line-height: 1.5; }
-.wallet-dialog button:focus-visible,.wallet-dialog input:focus-visible,.wallet-dialog select:focus-visible { outline: 2px solid #a8cb5c; outline-offset: 2px; }
-.auth-dialog { width: min(100%, 470px); padding: 26px 28px 30px; border-color: #273044; border-radius: 18px; background: #07101f; background-image: radial-gradient(circle at 95% 0%, rgb(32 132 86 / 13%), transparent 30%), linear-gradient(145deg, #080f1d, #09101e 70%, #0a1422); }
-.auth-dialog .dialog-header { top: -26px; margin: -26px -28px 0; padding: 22px 28px 13px; border-bottom: 1px solid #1a2334; background: #090f1c; }
+.wallet-dialog button:focus-visible,.wallet-dialog input:focus-visible,.wallet-dialog select:focus-visible { outline: 2px solid #72cdb5; outline-offset: 2px; }
+.auth-dialog { width: min(100%, 470px); padding: 26px 28px 30px; border-color: #26364b; border-radius: 18px; background: #0b1422; background-image: radial-gradient(circle at 95% 0%, rgb(69 154 143 / 10%), transparent 32%), linear-gradient(145deg, #0d1727, #0b1422 72%, #0d1928); color: #eef3f8; }
+:root.dark-mode .wallet-dialog.auth-dialog { border-color: #26364b; background: #0b1422; background-image: radial-gradient(circle at 95% 0%, rgb(69 154 143 / 10%), transparent 32%), linear-gradient(145deg, #0d1727, #0b1422 72%, #0d1928); color: #eef3f8; }
+.auth-dialog .dialog-header { top: -26px; margin: -26px -28px 0; padding: 22px 28px 13px; border-bottom: 1px solid #243247; background: #0d1727; }
 .auth-dialog .dialog-title-block { display: grid; }
 .auth-dialog .dialog-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
 .auth-dialog .dialog-brand img { width: 44px; height: 44px; object-fit: contain; }
 .auth-dialog .dialog-brand span { display: grid; line-height: 1; }
 .auth-dialog .dialog-brand strong { color: #f4f7fb; font: 800 18px/1 Manrope, sans-serif; letter-spacing: -.02em; }
-.auth-dialog .dialog-brand small { margin-top: 3px; color: #b9e83d; font-size: 9px; font-weight: 850; letter-spacing: .06em; }
+.auth-dialog .dialog-brand small { margin-top: 3px; color: #78cfb8; font-size: 9px; font-weight: 800; letter-spacing: .08em; }
 .auth-dialog .dialog-eyebrow { display: none; }
 .auth-dialog .dialog-header h2 { margin-top: 4px; color: #f3f6fb; font-size: 31px; font-weight: 800; line-height: 1.08; }
-.auth-dialog .dialog-close { border-color: #263149; background: #101827; color: #edf3ff; }
-.auth-dialog .dialog-description { margin: 13px 0 16px; color: #b6bfd0; font-size: 13px; line-height: 1.5; }
-.auth-dialog .auth-form-intro { min-height: 64px; box-sizing: border-box; border-color: #3d4b1d; border-radius: 12px; background: linear-gradient(100deg, rgb(43 62 31 / 78%), rgb(18 36 37 / 68%)); box-shadow: inset 0 0 0 1px rgb(180 213 75 / 4%); }
-.auth-dialog .auth-form-mark { border-color: #7aa338; border-radius: 50%; background: #2a551d; color: #baf06b; }
+.auth-dialog .dialog-close { border-color: #304158; background: #142033; color: #e8eef5; }
+.auth-dialog .dialog-description { margin: 13px 0 16px; color: #aebacc; font-size: 13px; line-height: 1.55; }
+.auth-dialog .auth-mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin: 0 0 13px; padding: 4px; border: 1px solid #26364a; border-radius: 12px; background: #0d1726; }
+.auth-dialog .auth-mode-switch button { min-height: 39px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: #9eacbf; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
+.auth-dialog .auth-mode-switch button.active { border-color: #35675f; background: linear-gradient(110deg, #18332f, #162a32); color: #d9f1e9; box-shadow: 0 3px 12px rgb(0 0 0 / 16%); }
+.auth-dialog .auth-form-intro { min-height: 64px; box-sizing: border-box; border-color: #29444a; border-radius: 12px; background: linear-gradient(110deg, rgb(24 50 53 / 88%), rgb(18 31 47 / 86%)); box-shadow: inset 0 0 0 1px rgb(114 205 181 / 5%); }
+.auth-dialog .auth-form-mark { border-color: #4a8278; border-radius: 50%; background: #1b3d3a; color: #9be0ca; }
 .auth-dialog .auth-form-intro strong { color: #f4f7fb; font-size: 13px; }
 .auth-dialog .auth-form-intro small { color: #aeb8c4; }
 .auth-dialog .email-form { gap: 8px; margin-top: 13px; }
-.auth-dialog .email-form label { margin-top: 7px; color: #e5e9f2; font-size: 11px; font-weight: 700; letter-spacing: 0; }
-.auth-dialog .email-form input { min-height: 52px; border-color: #273044; border-radius: 11px; background: #111827; color: #f7f9fd; }
-.auth-dialog .email-form input::placeholder { color: #718095; }
-.auth-dialog .email-form input:focus { border-color: #a4c948; background: #121b2a; box-shadow: 0 0 0 3px rgb(164 201 72 / 12%); }
+.auth-dialog .email-form label { margin-top: 7px; color: #d5deea; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.auth-dialog .email-form input { min-height: 52px; border-color: #2b3b51; border-radius: 11px; background: #101b2c; color: #f1f5f9; }
+.auth-dialog .email-form input::placeholder { color: #78889d; }
+.auth-dialog .email-form input:focus { border-color: #72cdb5; background: #122033; box-shadow: 0 0 0 3px rgb(114 205 181 / 13%); }
+.auth-dialog .password-field button { color: #83d6c1; }
+.auth-dialog .password-field button:hover { background: rgb(114 205 181 / 10%); }
 .auth-dialog .auth-field-help { color: #8f9aab; }
-.auth-dialog .email-submit { min-height: 58px; margin-top: 12px; border-radius: 12px; font-weight: 850; }
-.auth-dialog .email-submit > span:first-child { margin-left: 1px; color: #102018; font-size: 14px; }
-.auth-dialog .email-mode { min-height: 44px; border-color: transparent; background: transparent; color: #d1e67f; }
-.auth-dialog .account-note { margin: 10px 0 8px; color: #8995a7; font-size: 11px; text-align: center; }
-.auth-dialog .wallet-divider { margin: 12px 0 7px; color: #8794a7; }
-.auth-dialog .wallet-divider::before,.auth-dialog .wallet-divider::after { background: #263044; }
+.auth-dialog .forgot-password-link { justify-self: end; margin: 0 2px 2px; padding: 4px 2px; border: 0; background: transparent; color: #83d6c1; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.auth-dialog .forgot-password-link:hover { color: #b0ecdb; text-decoration: underline; }
+.auth-dialog .email-submit { min-height: 56px; margin-top: 12px; border-radius: 11px; background: linear-gradient(110deg, #85d9c2, #67c7b1); color: #10231f; box-shadow: 0 6px 18px rgb(57 132 116 / 18%); font-weight: 800; }
+.auth-dialog .email-submit > span:first-child { margin-left: 1px; color: #10231f; font-size: 14px; }
+.auth-dialog .email-mode { min-height: 44px; border-color: transparent; background: transparent; color: #91d9c4; }
+.auth-dialog > .email-mode { width: 100%; margin-top: 8px; }
+.auth-dialog .auth-notice { margin-top: 13px; padding: 12px 13px; border: 1px solid #31584f; border-radius: 11px; background: rgb(24 62 52 / 36%); color: #c6e9dc; font-size: 12px; line-height: 1.55; }
+.auth-dialog .account-note { margin: 10px 0 8px; color: #8d9bb0; font-size: 11px; text-align: center; }
+.auth-dialog .wallet-divider { margin: 12px 0 7px; color: #91a0b4; }
+.auth-dialog .wallet-divider::before,.auth-dialog .wallet-divider::after { background: #2a3a50; }
 .auth-dialog .wallet-options { gap: 7px; }
-.auth-dialog .wallet-choice { min-height: 64px; border-color: #263044; border-radius: 12px; background: #111827; }
-.auth-dialog .wallet-choice:hover:not(:disabled) { border-color: #8dac40; background: #172033; }
+.auth-dialog .wallet-choice { min-height: 64px; border-color: #293a50; border-radius: 12px; background: #101b2c; }
+.auth-dialog .wallet-choice:hover:not(:disabled) { border-color: #65bba7; background: #142337; }
 .auth-dialog .wallet-choice-icon { width: 42px; height: 42px; flex-basis: 42px; border-radius: 50%; }
 .auth-dialog .sol-icon { background: #6337c8; color: #fff; }
 .auth-dialog .evm-icon { background: #1766b3; color: #fff; }
-.auth-dialog .wallet-choice small { color: #929db0; }
-.auth-dialog .choice-arrow { color: #b7ea4b; }
+.auth-dialog .wallet-choice small { color: #98a7bb; }
+.auth-dialog .choice-arrow { color: #8bd6c2; }
 .wallet-auth-dialog { width: min(100%, 500px); }
 .wallet-auth-options { margin-top: 14px; }
 .wallet-auth-options .wallet-choice { min-height: 68px; }
-.wallet-recommended { padding: 4px 7px; border-radius: 999px; background: #31432a; color: #b9eb52; font-size: 7px; font-weight: 900; letter-spacing: .08em; }
-.wallet-connect-switch { display: flex; width: 100%; min-height: 54px; align-items: center; justify-content: center; gap: 9px; margin-top: 3px; border: 1px solid #29354a; border-radius: 11px; background: transparent; color: #eef3fb; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
-.wallet-connect-switch span:last-child { margin-left: 3px; color: #b7ea4b; font-size: 20px; }
-.wallet-connect-switch:hover { border-color: #8dac40; background: #111927; }
+.auth-dialog .wallet-recommended { padding: 4px 7px; border-radius: 999px; background: #1c3d38; color: #9bdfcb; font-size: 7px; font-weight: 800; letter-spacing: .08em; }
+.auth-dialog .wallet-install-link { color: #8bd6c2; }
+.wallet-connect-switch { display: flex; width: 100%; min-height: 54px; align-items: center; justify-content: center; gap: 9px; margin-top: 3px; border: 1px solid #2b3c52; border-radius: 11px; background: rgb(16 27 44 / 64%); color: #e5edf5; font: inherit; font-size: 13px; font-weight: 750; cursor: pointer; }
+.wallet-connect-switch span:last-child { margin-left: 3px; color: #8bd6c2; font-size: 20px; }
+.wallet-connect-switch:hover { border-color: #65bba7; background: #122237; }
 .wallet-form-intro { margin-top: 4px; }
-.wallet-safety-note { margin-top: 12px; padding: 12px 14px; border: 1px solid #29344a; border-radius: 11px; background: #101827; color: #aab5c7; font-size: 10px; line-height: 1.55; }
+.wallet-safety-note { margin-top: 12px; padding: 12px 14px; border: 1px solid #2b3c52; border-radius: 11px; background: #101b2c; color: #b5c1d0; font-size: 10px; line-height: 1.55; }
 .wallet-safety-note strong { color: #dfe7f5; }
 .wallet-safety-note ul { margin: 5px 0 0; padding-left: 18px; }
 .wallet-email-back { width: 100%; margin-top: 12px; }

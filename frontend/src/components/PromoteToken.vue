@@ -18,6 +18,7 @@ const notice = ref('')
 const imageFile = ref<File | null>(null)
 const imagePreview = ref('')
 const listedSuccess = ref(false)
+const promotionIsLive = ref(false)
 let pricingRefreshTimer: number | undefined
 
 const usdPrice = computed(() => Number((options.value.basePriceUsd * form.value.days / options.value.baseDays).toFixed(2)))
@@ -107,8 +108,11 @@ async function verify() {
   loading.value = true
   error.value = ''
   try {
-    await verifyTokenPromotionPayment(props.token, promotion.value.id, signature.value.trim())
-    notice.value = 'Payment confirmed. Your token is now listed in the Market Tape.'
+    const result = await verifyTokenPromotionPayment(props.token, promotion.value.id, signature.value.trim())
+    promotionIsLive.value = result.status === 'listed'
+    notice.value = result.status === 'listed'
+      ? 'Payment confirmed and your token is live on the Market Tape.'
+      : 'Payment confirmed. Your submission is awaiting admin approval before listing.'
     listedSuccess.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Payment could not be verified yet.'
@@ -119,7 +123,7 @@ async function verify() {
 <template>
   <section class="promotion-page">
     <header class="promotion-head">
-      <div><div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER COMMUNITY <b>/</b> TOKEN PROMOTION</div><h1>Put your token <em>on the tape.</em></h1><p>Submit verified Solana token details and launch a paid promoted listing.</p></div>
+      <div><div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER COMMUNITY <b>/</b> TOKEN PROMOTION</div><h1>Put your token <em>on the tape.</em></h1><p>Submit Solana token details for a paid listing, activated after payment verification and admin approval.</p></div>
       <div class="promotion-duration"><span>21-DAY BASE PRICE</span><strong>$10 USDT/USDC</strong></div>
     </header>
     <div class="promotion-layout">
@@ -128,7 +132,7 @@ async function verify() {
         <div class="promotion-token-example">
           <img v-if="imagePreview" class="promotion-example-logo" :src="imagePreview" alt="Uploaded token logo" />
           <div v-else class="promotion-example-logo">{{ (form.symbol || 'CM').slice(0, 2) }}</div>
-          <div><strong>{{ form.name || 'Shiba Moon' }} <span>✓ VERIFIED LISTING</span></strong><small>${{ form.symbol || 'SHIBA' }} · {{ form.mintAddress ? `${form.mintAddress.slice(0, 6)}…${form.mintAddress.slice(-4)}` : 'Solana…example' }}</small></div>
+          <div><strong>{{ form.name || 'Shiba Moon' }} <span>✓ PROMOTED</span></strong><small>${{ form.symbol || 'SHIBA' }} · {{ form.mintAddress ? `${form.mintAddress.slice(0, 6)}…${form.mintAddress.slice(-4)}` : 'Solana…example' }}</small></div>
           <div class="promotion-example-status"><strong>PROMOTED</strong><small>{{ form.days }} days remaining</small></div>
         </div>
       </div>
@@ -167,7 +171,7 @@ async function verify() {
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-if="notice" role="status">{{ notice }}</p>
         <label v-if="promotion">Transaction signature<input v-model="signature" required placeholder="Paste confirmed transaction signature" /></label>
-        <button v-if="promotion" type="button" :disabled="loading || !signature.trim()" @click="verify">VERIFY PAYMENT &amp; LIST TOKEN</button>
+        <button v-if="promotion" type="button" :disabled="loading || !signature.trim()" @click="verify">VERIFY PAYMENT</button>
       </aside>
     </div>
   </section>
@@ -175,9 +179,10 @@ async function verify() {
     <div class="promotion-success">
       <div class="promotion-success-burst">✓</div>
       <span>PAYMENT VERIFIED</span>
-      <h2 id="promotion-success-title">Congratulations!<br />Your token is now listed!</h2>
-      <p>{{ form.name }} ({{ form.symbol }}) is live on the SHIBA RUG CHECKER Market Tape with realtime chart and market tracking.</p>
-      <button type="button" @click="listedSuccess = false">VIEW MY LISTING</button>
+      <h2 id="promotion-success-title">{{ promotionIsLive ? 'Congratulations!' : 'Payment verified.' }}<br />{{ promotionIsLive ? 'Your token is listed!' : 'Promotion awaiting review.' }}</h2>
+      <p v-if="promotionIsLive">{{ form.name }} ({{ form.symbol }}) is live on the Market Tape with its paid promoted badge.</p>
+      <p v-else>{{ form.name }} ({{ form.symbol }}) will be pinned to the top of the Market Tape after an admin approves the paid submission.</p>
+      <button type="button" @click="listedSuccess = false">{{ promotionIsLive ? 'VIEW MY LISTING' : 'OK, GOT IT' }}</button>
     </div>
   </div>
 </template>
@@ -197,7 +202,7 @@ async function verify() {
 .promotion-token-example { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:12px; min-height:66px; }
 .promotion-example-logo { display:grid; width:48px; height:48px; place-items:center; border-radius:50%; background:linear-gradient(135deg,#8ff0b1,#1d7554); color:#092019; font-weight:900; box-shadow:0 0 24px #8ff0b155; }
 img.promotion-example-logo { object-fit:cover; border:0; }
-.promotion-token-example strong { display:flex; align-items:center; gap:7px; color:#eef7f4; }.promotion-token-example strong span { border-radius:999px; background:#dff8e8; color:#177c45; font-size:.58rem; padding:4px 7px; }
+.promotion-token-example strong { display:flex; align-items:center; gap:7px; color:#eef7f4; }.promotion-token-example strong span { border:1px solid #78a8ff; border-radius:999px; background:#e5efff; color:#145bd7; font-size:.58rem; padding:4px 7px; }
 .promotion-token-example small { display:block; margin-top:5px; color:#91a0a4; }.promotion-example-status { text-align:right; }.promotion-example-status strong { justify-content:flex-end; color:#89f0b1; font-size:.68rem; }
 .promotion-form,.promotion-pay { border:1px solid #aec3c724; border-radius:16px; background:#071213ed; }
 .promotion-form { padding:28px; }

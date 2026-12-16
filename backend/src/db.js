@@ -45,6 +45,10 @@ export const migrationPool = migrationDatabaseUrl
   ? createPool(migrationDatabaseUrl)
   : createUnavailablePool()
 
+export function isDatabaseConfigured() {
+  return Boolean(databaseUrl)
+}
+
 export function query(text, values) {
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is not configured in the backend environment.')

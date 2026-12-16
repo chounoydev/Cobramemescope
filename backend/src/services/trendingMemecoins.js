@@ -1,4 +1,6 @@
 import { scanContract } from './contractScanner.js'
+import { getServerTrackedMarketHistory, recordViewedMarketQuote } from './marketHistoryStore.js'
+import { mergePartialPairFeed } from './marketFeedCache.js'
 
 const profilesUrl = 'https://api.dexscreener.com/token-profiles/latest/v1'
 const pairsUrl = 'https://api.dexscreener.com/tokens/v1/'
@@ -7,6 +9,8 @@ const chainNames = {
   ethereum: 'Ethereum',
   base: 'Base',
   bsc: 'BNB Chain',
+  fantom: 'Fantom',
+  optimism: 'Optimism',
   arbitrum: 'Arbitrum',
   polygon: 'Polygon',
   avalanche: 'Avalanche',
@@ -30,21 +34,27 @@ const geckoTerminalNetworks = {
   polygon: 'polygon_pos',
   avalanche: 'avax',
   sui: 'sui-network',
-  cronos: 'cronos',
+  cronos: 'cro',
   linea: 'linea',
   mantle: 'mantle',
   zksync: 'zksync',
   celo: 'celo',
   gnosis: 'xdai',
-  moonbeam: 'moonbeam',
+  moonbeam: 'glmr',
+  fantom: 'ftm',
+  optimism: 'optimism',
   sonic: 'sonic',
 }
-const maxTrendingCoins = 100
-const maxNewPairCoins = 200
+const maxTrendingCoins = 400
+const maxNewPairCoins = 400
 const maxNewPairRiskScans = 24
+const maxTrendingRiskScans = 24
+const riskReviewCacheTtlMs = 10 * 60_000
+const maxRiskReviewCacheEntries = 2_000
+const newPairChainTargets = { solana: 150, bsc: 60, ethereum: 60, base: 60 }
 const newPoolMaxAgeMs = 30 * 24 * 60 * 60 * 1000
-const geckoDiscoveryPageCounts = { solana: 5, bsc: 2 }
-const geckoNewPoolPageCounts = { solana: 2, bsc: 1 }
+const geckoDiscoveryPageCounts = { solana: 2, bsc: 1 }
+const geckoNewPoolPageCounts = { solana: 2, bsc: 1, ethereum: 1, base: 1 }
 const minimumLiquidityUsd = 5_000
 const minimumVolume24hUsd = 1_000
 const minimumSolanaLiquidityUsd = 500
@@ -55,12 +65,22 @@ const staleCacheTtlMs = 10 * 60_000
 const geckoDiscoveryCacheTtlMs = 5 * 60_000
 const geckoNewPoolCacheTtlMs = 60_000
 const geckoNewPoolFailureCacheTtlMs = 120_000
-const chartCacheTtlMs = 20_000
+const chartCacheTtlMs = 60_000
+const maxHistoricalChartPages = 240
+const chartHistoryPagesPerRefresh = 2
+const maxChartPointCacheEntries = 100
+const promotedMarketSnapshotCacheTtlMs = 30_000
+const detailSecurityCacheTtlMs = 5 * 60_000
+const maxDetailSecurityCacheEntries = 250
 const chartPointsCache = new Map()
 const geckoDiscoveryCache = new Map()
 const geckoDiscoveryPending = new Map()
 const geckoNewPoolCache = new Map()
 const geckoNewPoolPending = new Map()
+const geckoPoolPageCache = new Map()
+const geckoPoolPagePending = new Map()
+const geckoTokenPoolCache = new Map()
+const geckoTokenPoolPending = new Map()
 const geckoDiscoveryChains = ['solana', 'bsc', 'ethereum', 'base', 'arbitrum', 'polygon', 'avalanche', 'sui']
 const commonQuoteSymbols = new Set([
   'AVAX', 'BNB', 'BTC', 'DAI', 'ETH', 'MATIC', 'POL', 'SOL', 'SUI', 'USDC', 'USDT',
@@ -77,8 +97,16 @@ let pendingNewPairsUpdate = null
 let cachedDexProfileCandidates = null
 let cachedDexProfileCandidatesAt = 0
 let pendingDexProfileCandidates = null
-let geckoRateLimitedUntil = 0
+let geckoDiscoveryRateLimitedUntil = 0
+const geckoHistoryRateLimits = new Map()
 const chartDataCache = new Map()
+const chartHistoryFetchStates = new Map()
+const promotedMarketSnapshotCache = new Map()
+const pendingPromotedMarketSnapshots = new Map()
+const detailSecurityCache = new Map()
+const pendingDetailSecurity = new Map()
+const riskReviewCache = new Map()
+const pendingRiskReviews = new Map()
 
 function numberOrNull(value) {
   if (value === undefined || value === null || value === '') return null
@@ -161,14 +189,17 @@ function qualityScore(liquidity, volume, change, buys, sells, ageHours) {
   }
 }
 
-function growthLabel(change, buys, sells, ageHours) {
-  if (change !== null && change >= 20) return 'FAST GROWER'
+function growthLabel(change, buys, sells, ageHours, change5m, change1h, change6h) {
+  if ((change5m !== null && change5m >= 2)
+    || (change1h !== null && change1h >= 5)
+    || (change6h !== null && change6h >= 10)
+    || (change !== null && change >= 20)) return 'FAST GROWER'
   if ((buys || 0) + (sells || 0) >= 150) return 'HIGH ACTIVITY'
-  if (ageHours <= 24) return 'JUST LAUNCHED'
+  if (ageHours !== null && ageHours <= 24) return 'JUST LAUNCHED'
   return 'FRESH PAIR'
 }
 
-function candidateFromPair(profile, pair, includeAllPairs = false) {
+function candidateFromPair(profile, pair, includeAllPairs = false, includeOlderPairs = false) {
   const address = String(profile.tokenAddress || '')
   const normalizedAddress = normalizeTokenAddress(pair.chainId, address)
   const token = [pair.baseToken, pair.quoteToken].find((item) =>
@@ -183,11 +214,11 @@ function candidateFromPair(profile, pair, includeAllPairs = false) {
   const sells = numberOrNull(pair.txns?.h24?.sells)
   const liquidityFloor = pair.chainId === 'solana' ? minimumSolanaLiquidityUsd : minimumLiquidityUsd
   const volumeFloor = pair.chainId === 'solana' ? minimumSolanaVolume24hUsd : minimumVolume24hUsd
-  if (createdAt === null) return null
+  if (createdAt === null && !includeOlderPairs) return null
 
-  const createdAtMs = createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
-  const ageMs = Date.now() - createdAtMs
-  if (ageMs < 0 || ageMs > newPoolMaxAgeMs) return null
+  const createdAtMs = createdAt === null ? null : createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
+  const ageMs = createdAtMs === null ? null : Date.now() - createdAtMs
+  if (!includeOlderPairs && (ageMs === null || ageMs < 0 || ageMs > newPoolMaxAgeMs)) return null
   if (!includeAllPairs) {
     const invalidSolanaPair = liquidity === null
       || liquidity < liquidityFloor
@@ -198,7 +229,7 @@ function candidateFromPair(profile, pair, includeAllPairs = false) {
     if (pair.chainId === 'solana' ? invalidSolanaPair : invalidOtherChainPair) return null
   }
 
-  const ageHours = ageMs / 3_600_000
+  const ageHours = ageMs === null || ageMs < 0 ? null : ageMs / 3_600_000
   const score = momentumScore(liquidity, volume, change, buys, sells)
   const quality = qualityScore(liquidity, volume, change, buys, sells, ageMs / 3_600_000)
   const qualityValue = quality.score
@@ -230,18 +261,21 @@ function candidateFromPair(profile, pair, includeAllPairs = false) {
     qualityScore: qualityValue,
     qualityTier: qualityValue === null ? 'INSUFFICIENT' : qualityValue >= 70 ? 'STRONG' : qualityValue >= 55 ? 'WATCH' : 'EARLY',
     qualityReasons: quality.reasons,
-    momentumLabel: growthLabel(change, buys, sells, ageHours),
+    momentumLabel: growthLabel(change, buys, sells, ageHours, change5m, change1h, change6h),
     promoted: Boolean(profile.promoted),
     boostAmount: numberOrNull(profile.totalAmount ?? profile.amount) || 0,
-    marketStatus: liquidity !== null && liquidity < minimumLiquidityUsd
-      ? 'THIN LIQUIDITY'
-      : change !== null && change <= dumpThreshold24h ? 'BEARISH' : 'LIVE',
+    marketStatus: liquidity === null || volume === null
+      ? 'UNAVAILABLE'
+      : liquidity < minimumLiquidityUsd
+        ? 'THIN LIQUIDITY'
+        : change !== null && change <= dumpThreshold24h ? 'BEARISH' : 'LIVE',
     _pair: pair,
   }
 }
 
 function summarizeRisk(report) {
   const { flaggedCount, cautionCount, unknownCount } = report.summary
+  const completedChecks = report.checks.filter((check) => check.status !== 'unknown').length
   const criticalCheck = report.checks.find((check) => check.id === 'honeypot' && check.status === 'danger')
   const criticalFinding = Boolean(criticalCheck)
   const level = criticalFinding ? 'critical' : flaggedCount ? 'danger' : cautionCount ? 'caution' : unknownCount ? 'limited' : 'clear'
@@ -252,7 +286,7 @@ function summarizeRisk(report) {
 
   return {
     level,
-    label: level === 'critical' ? 'CRITICAL' : level === 'danger' ? 'HIGH RISK' : level === 'caution' ? 'CAUTION' : level === 'limited' ? 'INSUFFICIENT DATA' : 'LOW REPORTED RISK',
+    label: level === 'critical' ? 'CRITICAL' : level === 'danger' ? 'HIGH RISK' : level === 'caution' ? 'CAUTION' : level === 'limited' ? completedChecks ? 'PARTIAL REVIEW' : 'INSUFFICIENT DATA' : 'LOW REPORTED RISK',
     flaggedCount,
     cautionCount,
     unknownCount,
@@ -264,10 +298,93 @@ function summarizeRisk(report) {
   }
 }
 
+function summarizeMarketRisk(candidate) {
+  const reasons = []
+  let level = 'limited'
+  const liquidity = candidate.liquidityUsd
+  const change = candidate.change24h
+  const trades = (candidate.buys24h || 0) + (candidate.sells24h || 0)
+
+  if (liquidity === null) {
+    reasons.push('Pool liquidity is unavailable.')
+  } else if (liquidity < 2_000) {
+    level = 'danger'
+    reasons.push('Reported pool liquidity is below $2,000.')
+  } else if (liquidity < 10_000) {
+    level = 'caution'
+    reasons.push('Reported pool liquidity is below $10,000.')
+  }
+  if (change !== null && Math.abs(change) >= 100) {
+    if (level !== 'danger') level = 'caution'
+    reasons.push('The reported 24-hour price move is at least 100%.')
+  }
+  if ((candidate.buys24h || 0) > 0 && candidate.sells24h === 0) {
+    if (level !== 'danger') level = 'caution'
+    reasons.push('Buys were reported without observed sells in the 24-hour window.')
+  }
+  if (candidate.ageHours !== null && candidate.ageHours < 24) {
+    if (level !== 'danger') level = 'caution'
+    reasons.push('The pool is less than 24 hours old.')
+  }
+  if (trades === 0) reasons.push('No 24-hour trades were reported.')
+  reasons.push('Contract checks have not completed; use REVIEW for a full scan.')
+
+  return {
+    level,
+    label: level === 'danger' ? 'MARKET RISK' : level === 'caution' ? 'MARKET CAUTION' : 'MARKET ONLY',
+    flaggedCount: level === 'danger' ? 1 : 0,
+    cautionCount: level === 'caution' ? 1 : 0,
+    unknownCount: 1,
+    reasons,
+  }
+}
+
+async function reviewCandidate(candidate) {
+  const key = `${candidate.chainId}:${normalizeTokenAddress(candidate.chainId, candidate.address)}`
+  const cached = riskReviewCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return { ...candidate, risk: cached.risk }
+
+  let pending = pendingRiskReviews.get(key)
+  if (!pending) {
+    pending = scanContract(candidate.address, { marketPairs: [candidate._pair] })
+      .then(summarizeRisk)
+      .catch(() => ({
+        level: 'limited',
+        label: 'REVIEW UNAVAILABLE',
+        flaggedCount: 0,
+        cautionCount: 0,
+        unknownCount: 1,
+        reasons: ['Contract risk providers did not return a usable review; available market indicators are shown.'],
+      }))
+    pendingRiskReviews.set(key, pending)
+  }
+
+  try {
+    const risk = await pending
+    if (!riskReviewCache.has(key) && riskReviewCache.size >= maxRiskReviewCacheEntries) {
+      const oldestKey = riskReviewCache.keys().next().value
+      if (oldestKey) riskReviewCache.delete(oldestKey)
+    }
+    riskReviewCache.set(key, {
+      risk,
+      expiresAt: Date.now() + (risk.label === 'REVIEW UNAVAILABLE' ? 60_000 : riskReviewCacheTtlMs),
+    })
+    return { ...candidate, risk }
+  } finally {
+    if (pendingRiskReviews.get(key) === pending) pendingRiskReviews.delete(key)
+  }
+}
+
 async function fetchJson(url) {
   const isGeckoTerminal = url.startsWith('https://api.geckoterminal.com/')
-  if (isGeckoTerminal && geckoRateLimitedUntil > Date.now()) {
-    const error = new Error('GeckoTerminal requests are paused after a rate limit.')
+  const isGeckoHistoryRequest = isGeckoTerminal
+    && (url.includes('/ohlcv/') || (url.includes('/tokens/') && url.includes('/pools')))
+  const historyRateLimitKey = isGeckoHistoryRequest ? new URL(url).pathname : null
+  const rateLimitedUntil = historyRateLimitKey
+    ? geckoHistoryRateLimits.get(historyRateLimitKey) || 0
+    : geckoDiscoveryRateLimitedUntil
+  if (isGeckoTerminal && rateLimitedUntil > Date.now()) {
+    const error = new Error(`GeckoTerminal ${isGeckoHistoryRequest ? 'chart history' : 'discovery'} requests are paused after a rate limit.`)
     error.status = 429
     throw error
   }
@@ -283,11 +400,86 @@ async function fetchJson(url) {
       const retryAfterMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
         ? retryAfterSeconds * 1000
         : geckoNewPoolFailureCacheTtlMs
-      geckoRateLimitedUntil = Math.max(geckoRateLimitedUntil, Date.now() + retryAfterMs)
+      if (isGeckoHistoryRequest) {
+        const key = historyRateLimitKey
+        if (key && !geckoHistoryRateLimits.has(key) && geckoHistoryRateLimits.size >= 500) {
+          const oldestKey = geckoHistoryRateLimits.keys().next().value
+          if (oldestKey) geckoHistoryRateLimits.delete(oldestKey)
+        }
+        if (key) geckoHistoryRateLimits.set(key, Date.now() + retryAfterMs)
+      } else {
+        geckoDiscoveryRateLimitedUntil = Math.max(geckoDiscoveryRateLimitedUntil, Date.now() + retryAfterMs)
+      }
     }
     throw error
   }
   return response.json()
+}
+
+async function fetchGeckoPoolPage(network, page) {
+  const key = `${network}:${page}`
+  const cached = geckoPoolPageCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return cached.data
+  const pending = geckoPoolPagePending.get(key)
+  if (pending) return pending
+
+  const url = `https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/new_pools?page=${page}&include=base_token,quote_token`
+  const request = fetchJson(url).then((data) => {
+    if (!geckoPoolPageCache.has(key) && geckoPoolPageCache.size >= 250) {
+      const oldestKey = geckoPoolPageCache.keys().next().value
+      if (oldestKey) geckoPoolPageCache.delete(oldestKey)
+    }
+    geckoPoolPageCache.set(key, { data, expiresAt: Date.now() + geckoDiscoveryCacheTtlMs })
+    return data
+  }).finally(() => {
+    if (geckoPoolPagePending.get(key) === request) geckoPoolPagePending.delete(key)
+  })
+  geckoPoolPagePending.set(key, request)
+  return request
+}
+
+async function fetchGeckoTokenPools(chainId, tokenAddress) {
+  const network = geckoTerminalNetworks[chainId]
+  if (!network) return []
+  const key = `${network}:${tokenAddress}`
+  const cached = geckoTokenPoolCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return cached.pools
+  const pending = geckoTokenPoolPending.get(key)
+  if (pending) return pending
+
+  const url = `https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/tokens/${encodeURIComponent(tokenAddress)}/pools?page=1`
+  const request = fetchJson(url).then((result) => {
+    const pools = (Array.isArray(result.data) ? result.data : [])
+      .map((pool) => {
+        const baseTokenId = String(pool.relationships?.base_token?.data?.id || '')
+        const quoteTokenId = String(pool.relationships?.quote_token?.data?.id || '')
+        const tokenId = `${network}_${tokenAddress}`.toLowerCase()
+        const tokenSide = baseTokenId.toLowerCase() === tokenId
+          ? 'base'
+          : quoteTokenId.toLowerCase() === tokenId ? 'quote' : null
+        const pairAddress = String(pool.attributes?.address || '')
+        if (!pairAddress || !tokenSide) return null
+        const createdAt = Date.parse(pool.attributes?.pool_created_at || '')
+        return {
+          chainId,
+          pairAddress,
+          pairCreatedAt: Number.isFinite(createdAt) ? createdAt : null,
+          _chartTokenSide: tokenSide,
+        }
+      })
+      .filter(Boolean)
+      .slice(0, 3)
+    if (geckoTokenPoolCache.size >= 300) {
+      const oldestKey = geckoTokenPoolCache.keys().next().value
+      if (oldestKey) geckoTokenPoolCache.delete(oldestKey)
+    }
+    geckoTokenPoolCache.set(key, { pools, expiresAt: Date.now() + geckoDiscoveryCacheTtlMs })
+    return pools
+  }).finally(() => {
+    if (geckoTokenPoolPending.get(key) === request) geckoTokenPoolPending.delete(key)
+  })
+  geckoTokenPoolPending.set(key, request)
+  return request
 }
 
 async function fetchGeckoDiscoveryProfiles(chainId) {
@@ -302,11 +494,10 @@ async function fetchGeckoDiscoveryProfiles(chainId) {
     let profiles = []
     try {
       const discovered = new Map()
-      const pageCount = geckoDiscoveryPageCounts[chainId] || 2
+      const pageCount = geckoDiscoveryPageCounts[chainId] || 1
       for (let page = 1; page <= pageCount; page += 1) {
         try {
-          const url = `https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/new_pools?page=${page}&include=base_token,quote_token`
-          const result = await fetchJson(url)
+          const result = await fetchGeckoPoolPage(network, page)
           const tokens = new Map((Array.isArray(result.included) ? result.included : [])
             .filter((item) => item?.type === 'token' && item.id && item.attributes)
             .map((item) => [item.id, item.attributes]))
@@ -370,7 +561,7 @@ async function fetchGeckoNewPoolCandidates(chainId) {
 
   const network = geckoTerminalNetworks[chainId]
   if (!network) return { candidates: [], warnings: [] }
-  if (geckoRateLimitedUntil > Date.now()) {
+  if (geckoDiscoveryRateLimitedUntil > Date.now()) {
     const value = {
       candidates: [],
       warnings: ['GeckoTerminal is temporarily rate-limited.'],
@@ -378,7 +569,7 @@ async function fetchGeckoNewPoolCandidates(chainId) {
     }
     geckoNewPoolCache.set(chainId, {
       ...value,
-      expiresAt: geckoRateLimitedUntil,
+      expiresAt: geckoDiscoveryRateLimitedUntil,
     })
     return value
   }
@@ -387,9 +578,8 @@ async function fetchGeckoNewPoolCandidates(chainId) {
     const successfulPages = []
     const warnings = []
     for (let page = 1; page <= pageCount; page += 1) {
-      const url = `https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/new_pools?page=${page}&include=base_token,quote_token`
       try {
-        successfulPages.push({ page, data: await fetchJson(url) })
+        successfulPages.push({ page, data: await fetchGeckoPoolPage(network, page) })
       } catch (error) {
         warnings.push(`Latest-pool page ${page} is unavailable for ${chainNames[chainId]}: ${error.message}`)
         if (error.status === 429) break
@@ -467,8 +657,8 @@ async function fetchGeckoNewPoolCandidates(chainId) {
 
     const candidates = [...candidatesByToken.values()].sort((left, right) => right.pairCreatedAt - left.pairCreatedAt)
     const value = { candidates, warnings, available: successfulPages.length > 0 }
-    const cacheTtlMs = geckoRateLimitedUntil > Date.now()
-      ? Math.max(geckoNewPoolCacheTtlMs, geckoRateLimitedUntil - Date.now())
+    const cacheTtlMs = geckoDiscoveryRateLimitedUntil > Date.now()
+      ? Math.max(geckoNewPoolCacheTtlMs, geckoDiscoveryRateLimitedUntil - Date.now())
       : value.available ? geckoNewPoolCacheTtlMs : geckoNewPoolFailureCacheTtlMs
     geckoNewPoolCache.set(chainId, { ...value, expiresAt: Date.now() + cacheTtlMs })
     return value
@@ -510,7 +700,7 @@ async function fetchDexLatestProfileCandidates() {
       for (const profile of result.value) {
         const chainId = String(profile.chainId || '').toLowerCase()
         const tokenAddress = String(profile.tokenAddress || '').trim()
-        if (!['solana', 'bsc', 'robinhood'].includes(chainId) || !tokenAddress) continue
+        if (!['solana', 'bsc', 'ethereum', 'base', 'robinhood'].includes(chainId) || !tokenAddress) continue
         if (!profilesByChain.has(chainId)) profilesByChain.set(chainId, new Map())
         const key = normalizeTokenAddress(chainId, tokenAddress)
         const existing = profilesByChain.get(chainId).get(key)
@@ -530,7 +720,7 @@ async function fetchDexLatestProfileCandidates() {
 
     const pairJobs = []
     for (const [chainId, uniqueProfiles] of profilesByChain) {
-      const profileLimit = chainId === 'solana' ? 100 : 60
+      const profileLimit = chainId === 'solana' ? 200 : chainId === 'bsc' ? 120 : 60
       const profiles = [...uniqueProfiles.values()].slice(0, profileLimit)
       for (let offset = 0; offset < profiles.length; offset += 30) {
         const chunk = profiles.slice(offset, offset + 30)
@@ -544,7 +734,7 @@ async function fetchDexLatestProfileCandidates() {
     const candidatesByToken = new Map()
     for (const result of pairResults) {
       if (result.status === 'rejected') {
-        warnings.push('DexScreener pair lookup is temporarily unavailable for a latest Solana, BNB, or Robinhood profile.')
+        warnings.push('DexScreener pair lookup is temporarily unavailable for a latest Solana, BNB, Ethereum, Base, or Robinhood profile.')
         continue
       }
       const pairs = Array.isArray(result.value.pairs) ? result.value.pairs : []
@@ -605,7 +795,7 @@ async function reviewCandidates(candidates, limit, includeAllPairs) {
     ? [...candidates].sort((left, right) => right.pairCreatedAt - left.pairCreatedAt)
     : candidates
   const reviewed = []
-  const scanLimit = Math.min(orderedCandidates.length, includeAllPairs ? maxNewPairRiskScans : limit * 4)
+  const scanLimit = Math.min(orderedCandidates.length, includeAllPairs ? maxNewPairRiskScans : maxTrendingRiskScans)
   const scanBatchSize = 8
   for (let offset = 0; offset < scanLimit && reviewed.length < limit; offset += scanBatchSize) {
     const batch = orderedCandidates.slice(offset, Math.min(offset + scanBatchSize, scanLimit))
@@ -616,32 +806,17 @@ async function reviewCandidates(candidates, limit, includeAllPairs) {
           risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Sui market activity is screened, but contract risk checks are not available.'] },
         }
       }
-      try {
-        const review = await scanContract(candidate.address, { marketPairs: [candidate._pair] })
-        return { ...candidate, risk: summarizeRisk(review) }
-      } catch {
-        return {
-          ...candidate,
-          risk: { level: 'limited', label: 'INSUFFICIENT DATA', flaggedCount: 0, cautionCount: 0, unknownCount: 1, reasons: ['Contract risk source unavailable for this chain.'] },
-        }
-      }
+      return reviewCandidate(candidate)
     }))
     reviewed.push(...(includeAllPairs
       ? results
       : results.filter((candidate) => candidate.risk.level !== 'danger' && candidate.risk.level !== 'critical')))
   }
 
-  if (includeAllPairs) {
+  if (scanLimit < orderedCandidates.length) {
     reviewed.push(...orderedCandidates.slice(scanLimit).map((candidate) => ({
       ...candidate,
-      risk: {
-        level: 'limited',
-        label: 'INSUFFICIENT DATA',
-        flaggedCount: 0,
-        cautionCount: 0,
-        unknownCount: 1,
-        reasons: ['Automatic contract review was limited for feed speed. Open REVIEW to run a full scan.'],
-      },
+      risk: summarizeMarketRisk(candidate),
     })))
   }
 
@@ -825,10 +1000,88 @@ async function updateNewPairs(limit) {
     const existing = candidatesByToken.get(key)
     if (!existing || candidate.pairCreatedAt > existing.pairCreatedAt) candidatesByToken.set(key, candidate)
   }
-  const coins = await reviewCandidates([...candidatesByToken.values()], limit, true)
-  cachedNewPairs = coins
+  const reviewedCoins = await reviewCandidates([...candidatesByToken.values()], maxNewPairCoins, true)
+  const qualityQualifiedCoins = reviewedCoins.filter((coin) => coin.chainId !== 'solana'
+    || (coin.qualityScore !== null && coin.qualityScore >= 70 && coin.qualityScore <= 99))
+  const groupedCoins = new Map()
+  for (const coin of qualityQualifiedCoins) {
+    if (!groupedCoins.has(coin.chainId)) groupedCoins.set(coin.chainId, [])
+    groupedCoins.get(coin.chainId).push(coin)
+  }
+  for (const coinsForChain of groupedCoins.values()) {
+    coinsForChain.sort((left, right) => right.pairCreatedAt - left.pairCreatedAt)
+  }
+  const coins = []
+  for (const [chainId, target] of Object.entries(newPairChainTargets)) {
+    const chainCoins = groupedCoins.get(chainId) || []
+    coins.push(...chainCoins.splice(0, target))
+    groupedCoins.delete(chainId)
+  }
+  const remainingCoins = [...groupedCoins.values()].flat()
+    .sort((left, right) => right.pairCreatedAt - left.pairCreatedAt)
+  coins.push(...remainingCoins.slice(0, Math.max(0, maxNewPairCoins - coins.length)))
+  cachedNewPairs = providerWarnings.length && cachedNewPairs
+    ? mergePartialPairFeed(coins, cachedNewPairs, Date.now(), newPoolMaxAgeMs, maxNewPairCoins)
+    : coins
   cachedNewPairsAt = Date.now()
-  return coins
+  return cachedNewPairs.slice(0, Math.min(Math.max(Number(limit) || maxNewPairCoins, 1), maxNewPairCoins))
+}
+
+export async function getPromotedMarketSnapshot(address) {
+  const tokenAddress = normalizeTokenAddress('solana', address)
+  const key = `solana:${tokenAddress}`
+  const cached = promotedMarketSnapshotCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return cached.snapshot
+
+  let pending = pendingPromotedMarketSnapshots.get(key)
+  if (!pending) {
+    pending = (async () => {
+      const response = await fetchJson(`${pairsUrl}solana/${encodeURIComponent(tokenAddress)}`)
+      const pairs = Array.isArray(response) ? response : []
+      const matchingPairs = pairs.filter((pair) => String(pair.chainId || '').toLowerCase() === 'solana'
+        && [pair.baseToken?.address, pair.quoteToken?.address]
+          .some((candidate) => normalizeTokenAddress('solana', candidate) === tokenAddress))
+      const profile = { tokenAddress, promoted: false }
+      const candidates = matchingPairs
+        .map((pair) => candidateFromPair(profile, pair, true, true))
+        .filter(Boolean)
+        .sort((left, right) => (right.liquidityUsd ?? -1) - (left.liquidityUsd ?? -1))
+      const candidate = candidates[0]
+      if (!candidate) return null
+
+      const risk = summarizeMarketRisk(candidate)
+      const riskAdjustment = { clear: 4, caution: -4, limited: -8, danger: -20, critical: -30 }[risk.level] || 0
+      const score = candidate.qualityScore === null
+        ? null
+        : Math.max(0, Math.min(100, Math.round((candidate.qualityScore + riskAdjustment) * 10) / 10))
+      const { _pair, ...snapshot } = candidate
+      return {
+        ...snapshot,
+        qualityScore: score,
+        qualityTier: score === null ? 'INSUFFICIENT' : score >= 70 ? 'STRONG' : score >= 55 ? 'WATCH' : 'EARLY',
+        qualityReasons: score === null
+          ? candidate.qualityReasons
+          : [...candidate.qualityReasons, `Automated review status: ${risk.label}.`],
+        risk,
+      }
+    })()
+    pendingPromotedMarketSnapshots.set(key, pending)
+  }
+
+  try {
+    const snapshot = await pending
+    if (!promotedMarketSnapshotCache.has(key) && promotedMarketSnapshotCache.size >= 500) {
+      const oldestKey = promotedMarketSnapshotCache.keys().next().value
+      if (oldestKey) promotedMarketSnapshotCache.delete(oldestKey)
+    }
+    promotedMarketSnapshotCache.set(key, {
+      snapshot,
+      expiresAt: Date.now() + promotedMarketSnapshotCacheTtlMs,
+    })
+    return snapshot
+  } finally {
+    if (pendingPromotedMarketSnapshots.get(key) === pending) pendingPromotedMarketSnapshots.delete(key)
+  }
 }
 
 export async function refreshTrackedMemecoins(input) {
@@ -904,13 +1157,39 @@ export async function refreshTrackedMemecoins(input) {
   }))
 }
 
-function aggregateCandles(points, intervalSeconds, calendarMonth = false) {
+function startOfUtcWeek(timestamp) {
+  const date = new Date(timestamp)
+  date.setUTCHours(0, 0, 0, 0)
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+  return date.getTime()
+}
+
+const maxChartCandlePriceRangeRatio = 1_000
+const maxRecentCandleToSpotRatio = 1_000
+
+function isUsableOhlcPoint(point, livePrice = null, intervalMs = 0) {
+  const prices = [point.open, point.high, point.low, point.close, point.priceUsd]
+  if (!Number.isFinite(point.timestamp) || point.timestamp <= 0) return false
+  if (prices.some((price) => !Number.isFinite(price) || price <= 0)) return false
+  if (!Number.isFinite(point.volumeUsd) || point.volumeUsd < 0) return false
+  if (point.high < Math.max(point.open, point.close) || point.low > Math.min(point.open, point.close)) return false
+  const rangeRatio = point.high / point.low
+  if (!Number.isFinite(rangeRatio) || rangeRatio > maxChartCandlePriceRangeRatio) return false
+  if (!Number.isFinite(livePrice) || livePrice <= 0 || intervalMs <= 0) return true
+  const isRecent = point.timestamp + intervalMs >= Date.now() - intervalMs * 3
+  return !isRecent || (point.high <= livePrice * maxRecentCandleToSpotRatio
+    && point.low >= livePrice / maxRecentCandleToSpotRatio)
+}
+
+function aggregateCandles(points, intervalSeconds, calendarMonth = false, calendarWeek = false) {
   const candles = new Map()
   for (const point of points) {
     const date = new Date(point.timestamp)
     const bucket = calendarMonth
       ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)
-      : Math.floor(point.timestamp / (intervalSeconds * 1000)) * intervalSeconds * 1000
+      : calendarWeek
+        ? startOfUtcWeek(point.timestamp)
+        : Math.floor(point.timestamp / (intervalSeconds * 1000)) * intervalSeconds * 1000
     const candle = candles.get(bucket)
     if (candle) {
       candle.high = Math.max(candle.high, point.high)
@@ -925,16 +1204,134 @@ function aggregateCandles(points, intervalSeconds, calendarMonth = false) {
   return [...candles.values()].sort((left, right) => left.timestamp - right.timestamp)
 }
 
+function mergeTrackedChartPoints(providerPoints, trackedPoints) {
+  const pointsByTimestamp = new Map(providerPoints.map((point) => [point.timestamp, point]))
+  for (const point of trackedPoints) {
+    const existing = pointsByTimestamp.get(point.timestamp)
+    if (!existing) {
+      pointsByTimestamp.set(point.timestamp, point)
+      continue
+    }
+    pointsByTimestamp.set(point.timestamp, {
+      ...existing,
+      high: Math.max(existing.high, point.high),
+      low: Math.min(existing.low, point.low),
+      close: point.close,
+      priceUsd: point.close,
+      marketCapUsd: point.marketCapUsd ?? existing.marketCapUsd,
+    })
+  }
+  return [...pointsByTimestamp.values()].sort((left, right) => left.timestamp - right.timestamp)
+}
+
 const chartIntervals = {
-  '1m': { timeframe: 'minute', baseSeconds: 60, intervalSeconds: 60, baseLimit: 300, displayLimit: 60 },
-  '5m': { timeframe: 'minute', baseSeconds: 60, intervalSeconds: 300, baseLimit: 300, displayLimit: 60 },
-  '1h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 3600, baseLimit: 192, displayLimit: 192 },
-  '2h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 7200, baseLimit: 192, displayLimit: 96 },
-  '3h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 10800, baseLimit: 192, displayLimit: 64 },
-  '5h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 18000, baseLimit: 192, displayLimit: 39 },
-  '8h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 28800, baseLimit: 192, displayLimit: 24 },
-  '1d': { timeframe: 'day', baseSeconds: 86400, intervalSeconds: 86400, baseLimit: 370, displayLimit: 370 },
-  '1mo': { timeframe: 'day', baseSeconds: 86400, intervalSeconds: 2592000, baseLimit: 370, displayLimit: 12, calendarMonth: true },
+  '5s': { timeframe: null, baseSeconds: 5, intervalSeconds: 5, baseLimit: 60, displayLimit: 60 },
+  '15s': { timeframe: null, baseSeconds: 15, intervalSeconds: 15, baseLimit: 60, displayLimit: 60 },
+  '30s': { timeframe: null, baseSeconds: 30, intervalSeconds: 30, baseLimit: 60, displayLimit: 60 },
+  '1m': { timeframe: 'minute', baseSeconds: 60, intervalSeconds: 60, baseLimit: 1000, displayLimit: 10000 },
+  '5m': { timeframe: 'minute', baseSeconds: 60, intervalSeconds: 300, baseLimit: 1000, displayLimit: 5000 },
+  '15m': { timeframe: 'minute', baseSeconds: 60, intervalSeconds: 900, baseLimit: 1000, displayLimit: 5000 },
+  '30m': { timeframe: 'minute', baseSeconds: 60, intervalSeconds: 1800, baseLimit: 1000, displayLimit: 5000 },
+  '1h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 3600, baseLimit: 1000, displayLimit: 5000 },
+  '2h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 7200, baseLimit: 1000, displayLimit: 5000 },
+  '3h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 10800, baseLimit: 1000, displayLimit: 5000 },
+  '5h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 18000, baseLimit: 1000, displayLimit: 5000 },
+  '8h': { timeframe: 'hour', baseSeconds: 3600, intervalSeconds: 28800, baseLimit: 1000, displayLimit: 5000 },
+  '1d': { timeframe: 'day', baseSeconds: 86400, intervalSeconds: 86400, baseLimit: 1000, displayLimit: 5000 },
+  '1w': { timeframe: 'day', baseSeconds: 86400, intervalSeconds: 604800, baseLimit: 1000, displayLimit: 5000, calendarWeek: true },
+  '1mo': { timeframe: 'day', baseSeconds: 86400, intervalSeconds: 2592000, baseLimit: 1000, displayLimit: 5000, calendarMonth: true },
+}
+
+async function fetchHistoricalOhlcv(chartUrl, chartConfig, pairCreatedAt, state) {
+  const createdAt = numberOrNull(pairCreatedAt)
+  const createdAtMs = createdAt === null ? null : createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
+  const pageDurationMs = chartConfig.baseSeconds * chartConfig.baseLimit * 1000
+  const requiredPages = createdAtMs === null
+    ? 1
+    : Math.ceil(Math.max(0, Date.now() - createdAtMs) / pageDurationMs)
+  const maxOutputPages = Math.ceil(
+    (chartConfig.displayLimit * chartConfig.intervalSeconds) / (chartConfig.baseSeconds * chartConfig.baseLimit),
+  )
+  const pageLimit = Math.min(maxHistoricalChartPages, maxOutputPages, Math.max(1, requiredPages))
+  let fetchedPages = 0
+  while (!state.complete && state.pagesFetched < pageLimit && fetchedPages < chartHistoryPagesPerRefresh) {
+    const pageUrl = new URL(chartUrl)
+    if (state.beforeTimestamp !== null) pageUrl.searchParams.set('before_timestamp', String(state.beforeTimestamp))
+    let response
+    try {
+      response = await fetchJson(pageUrl.toString())
+    } catch (error) {
+      if (state.rowsByTimestamp.size === 0) throw error
+      state.partial = true
+      break
+    }
+    const rows = response.data?.attributes?.ohlcv_list
+    if (!Array.isArray(rows) || rows.length === 0) {
+      state.complete = true
+      break
+    }
+
+    let oldestTimestamp = Number.POSITIVE_INFINITY
+    for (const row of rows) {
+      const timestamp = Array.isArray(row) ? Number(row[0]) : Number.NaN
+      if (!Number.isFinite(timestamp) || timestamp <= 0) continue
+      oldestTimestamp = Math.min(oldestTimestamp, timestamp)
+      if (!state.rowsByTimestamp.has(timestamp)) state.rowsByTimestamp.set(timestamp, row)
+    }
+    state.pagesFetched += 1
+    fetchedPages += 1
+
+    const reachedLaunch = createdAtMs !== null && oldestTimestamp * 1000 <= createdAtMs
+    if (rows.length < chartConfig.baseLimit || reachedLaunch || !Number.isFinite(oldestTimestamp)) {
+      state.complete = true
+      if (createdAtMs !== null && Number.isFinite(oldestTimestamp) && oldestTimestamp * 1000 > createdAtMs) {
+        state.partial = true
+      }
+      if (reachedLaunch) state.partial = false
+      break
+    }
+
+    const nextBeforeTimestamp = Math.floor(oldestTimestamp) - 1
+    if (state.beforeTimestamp !== null && nextBeforeTimestamp >= state.beforeTimestamp) {
+      state.complete = true
+      break
+    }
+    state.beforeTimestamp = nextBeforeTimestamp
+  }
+  if (createdAtMs !== null && state.rowsByTimestamp.size > 0 && !state.complete) {
+    let earliestTimestamp = Number.POSITIVE_INFINITY
+    for (const timestamp of state.rowsByTimestamp.keys()) earliestTimestamp = Math.min(earliestTimestamp, timestamp)
+    if (earliestTimestamp * 1000 > createdAtMs) state.partial = true
+  }
+  if (state.pagesFetched >= pageLimit && requiredPages > state.pagesFetched) state.partial = true
+  if (state.pagesFetched >= pageLimit) state.complete = true
+
+  return {
+    data: { attributes: { ohlcv_list: [...state.rowsByTimestamp.values()] } },
+    partial: state.partial,
+  }
+}
+
+function getDetailSecurityScan(chainId, address, pair) {
+  const key = `${chainId}:${normalizeTokenAddress(chainId, address)}`
+  const cached = detailSecurityCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.report)
+
+  let pending = pendingDetailSecurity.get(key)
+  if (!pending) {
+    pending = scanContract(address, { marketPairs: [pair] }).then((report) => {
+      if (!detailSecurityCache.has(key) && detailSecurityCache.size >= maxDetailSecurityCacheEntries) {
+        const oldestKey = detailSecurityCache.keys().next().value
+        if (oldestKey) detailSecurityCache.delete(oldestKey)
+      }
+      detailSecurityCache.set(key, { report, expiresAt: Date.now() + detailSecurityCacheTtlMs })
+      return report
+    }).finally(() => {
+      if (pendingDetailSecurity.get(key) === pending) pendingDetailSecurity.delete(key)
+    })
+    pendingDetailSecurity.set(key, pending)
+  }
+  return pending
 }
 
 export async function getTrendingMemecoinDetails(chainId, address, interval = '1h') {
@@ -945,72 +1342,191 @@ export async function getTrendingMemecoinDetails(chainId, address, interval = '1
   matchingPairs.sort((left, right) => (numberOrNull(right.liquidity?.usd) || 0) - (numberOrNull(left.liquidity?.usd) || 0))
   const pair = matchingPairs[0]
   if (!pair) return null
+  const scanPromise = chainId === 'sui' ? Promise.resolve(null) : getDetailSecurityScan(chainId, address, pair)
+  let serverTrackingConfigured = false
+  let serverTrackingUnavailable = false
+  try {
+    const tracking = await recordViewedMarketQuote(
+      chainId,
+      tokenAddress,
+      numberOrNull(pair.priceUsd),
+      numberOrNull(pair.marketCap),
+    )
+    serverTrackingConfigured = tracking.configured
+  } catch (error) {
+    serverTrackingUnavailable = true
+    console.warn(`Could not save server chart history for ${chainId}:${tokenAddress}: ${error.message}`)
+  }
 
   let chartPoints = []
-  const network = geckoTerminalNetworks[chainId]
-  const poolAddress = String(pair.pairAddress || '')
+  let filteredChartPointCount = 0
   const chartConfig = chartIntervals[interval] || chartIntervals['1h']
-  if (network && poolAddress) {
-    const tokenSide = normalizeTokenAddress(chainId, pair.baseToken?.address) === tokenAddress ? 'base' : 'quote'
-    const chartUrl = new URL(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/ohlcv/${chartConfig.timeframe}`)
-    chartUrl.searchParams.set('aggregate', '1')
-    chartUrl.searchParams.set('limit', String(chartConfig.baseLimit))
-    chartUrl.searchParams.set('currency', 'usd')
-    chartUrl.searchParams.set('token', tokenSide)
-    const cacheKey = `${chainId}:${poolAddress}:${tokenSide}:${chartConfig.timeframe}`
-    let baseChartPoints = chartPointsCache.get(cacheKey) || []
-    try {
-      let cached = chartDataCache.get(cacheKey)
-      if (!cached || cached.expiresAt <= Date.now()) {
-        const promise = fetchJson(chartUrl.toString())
-        cached = { expiresAt: Date.now() + chartCacheTtlMs, promise }
-        chartDataCache.set(cacheKey, cached)
-      }
-      let chart
-      try {
-        chart = await cached.promise
-      } catch (error) {
-        chartDataCache.delete(cacheKey)
-        throw error
-      }
-      const rows = chart.data?.attributes?.ohlcv_list
-      const fetchedPoints = Array.isArray(rows)
-        ? rows.filter((row) => Array.isArray(row) && row.length >= 5
-          && row.slice(0, 5).every((value) => Number.isFinite(Number(value)))
-          && Number(row[4]) > 0)
-          .map((row) => ({
-            timestamp: Number(row[0]) * 1000,
-            open: Number(row[1]),
-            high: Number(row[2]),
-            low: Number(row[3]),
-            close: Number(row[4]),
-            priceUsd: Number(row[4]),
-            volumeUsd: numberOrNull(row[5]) || 0,
-          }))
-          .sort((left, right) => left.timestamp - right.timestamp)
-        : []
-      if (fetchedPoints.length > 0) {
-        baseChartPoints = fetchedPoints
-        if (!chartPointsCache.has(cacheKey) && chartPointsCache.size >= 250) {
-          const oldestKey = chartPointsCache.keys().next().value
-          if (oldestKey) chartPointsCache.delete(oldestKey)
+  const chartPairs = matchingPairs.filter((candidate) =>
+    geckoTerminalNetworks[candidate.chainId] && candidate.pairAddress).slice(0, 3)
+  let chartHistoryStatus = !chartConfig.timeframe
+    ? 'live-only'
+    : chartPairs.length ? 'loading' : 'unsupported'
+  let historyPool = pair
+  let baseChartPoints = []
+  if (chartConfig.timeframe) {
+    const fetchFromChartPools = async (candidates) => {
+      for (const candidate of candidates) {
+        const network = geckoTerminalNetworks[candidate.chainId]
+        const poolAddress = String(candidate.pairAddress)
+        const tokenSide = candidate._chartTokenSide
+          || (normalizeTokenAddress(chainId, candidate.baseToken?.address) === tokenAddress ? 'base' : 'quote')
+        const chartUrl = new URL(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/ohlcv/${chartConfig.timeframe}`)
+        chartUrl.searchParams.set('aggregate', '1')
+        chartUrl.searchParams.set('limit', String(chartConfig.baseLimit))
+        chartUrl.searchParams.set('currency', 'usd')
+        chartUrl.searchParams.set('token', tokenSide)
+        const cacheKey = `${candidate.chainId}:${poolAddress}:${tokenSide}:${chartConfig.timeframe}`
+        baseChartPoints = chartPointsCache.get(cacheKey) || []
+        try {
+          let cached = chartDataCache.get(cacheKey)
+          if (!cached || cached.expiresAt <= Date.now()) {
+            let fetchState = chartHistoryFetchStates.get(cacheKey)
+            if (!fetchState) {
+              if (chartHistoryFetchStates.size >= maxChartPointCacheEntries) {
+                const oldestKey = chartHistoryFetchStates.keys().next().value
+                if (oldestKey) chartHistoryFetchStates.delete(oldestKey)
+              }
+              fetchState = {
+                rowsByTimestamp: new Map(),
+                beforeTimestamp: null,
+                pagesFetched: 0,
+                complete: false,
+                partial: false,
+              }
+              chartHistoryFetchStates.set(cacheKey, fetchState)
+            }
+            const promise = fetchHistoricalOhlcv(chartUrl, chartConfig, candidate.pairCreatedAt, fetchState)
+            cached = { expiresAt: Date.now() + chartCacheTtlMs, promise }
+            chartDataCache.set(cacheKey, cached)
+          }
+          const chart = await cached.promise
+          const rows = chart.data?.attributes?.ohlcv_list
+          const rawPointCount = Array.isArray(rows) ? rows.length : 0
+          const parsedPoints = Array.isArray(rows)
+            ? rows.filter((row) => Array.isArray(row) && row.length >= 5
+              && row.slice(0, 5).every((value) => Number.isFinite(Number(value)))
+              && Number(row[0]) > 0
+              && row.slice(1, 5).every((value) => Number(value) > 0))
+              .map((row) => ({
+                timestamp: Number(row[0]) * 1000,
+                open: Number(row[1]),
+                high: Number(row[2]),
+                low: Number(row[3]),
+                close: Number(row[4]),
+                priceUsd: Number(row[4]),
+                volumeUsd: numberOrNull(row[5]) || 0,
+              }))
+              .sort((left, right) => left.timestamp - right.timestamp)
+            : []
+          const fetchedPoints = parsedPoints.filter(isUsableOhlcPoint)
+          filteredChartPointCount += rawPointCount - fetchedPoints.length
+          if (fetchedPoints.length > 0) {
+            chartHistoryStatus = chart.partial ? 'partial' : 'available'
+            historyPool = candidate
+            baseChartPoints = fetchedPoints
+            if (!chartPointsCache.has(cacheKey) && chartPointsCache.size >= maxChartPointCacheEntries) {
+              const oldestKey = chartPointsCache.keys().next().value
+              if (oldestKey) chartPointsCache.delete(oldestKey)
+            }
+            chartPointsCache.set(cacheKey, fetchedPoints)
+          } else {
+            chartHistoryStatus = baseChartPoints.length ? 'stale' : 'no-data'
+          }
+        } catch (error) {
+          console.warn(`GeckoTerminal chart history failed for ${chainId}:${poolAddress}: ${error.message}`)
+          baseChartPoints = chartPointsCache.get(cacheKey) || []
+          chartHistoryStatus = baseChartPoints.length
+            ? 'stale'
+            : error?.status === 429 ? 'rate-limited' : 'provider-unavailable'
         }
-        chartPointsCache.set(cacheKey, fetchedPoints)
+        chartPoints = baseChartPoints.filter(isUsableOhlcPoint)
+        if (chartPoints.length) historyPool = candidate
+        if (chartPoints.length || chartHistoryStatus === 'rate-limited') return
       }
-    } catch {
-      baseChartPoints = chartPointsCache.get(cacheKey) || []
     }
-    chartPoints = baseChartPoints
-    if (chartConfig.intervalSeconds !== chartConfig.baseSeconds || chartConfig.calendarMonth) {
-      chartPoints = aggregateCandles(chartPoints, chartConfig.intervalSeconds, chartConfig.calendarMonth)
+
+    await fetchFromChartPools(chartPairs)
+    if (!chartPoints.length && chartHistoryStatus !== 'rate-limited') {
+      try {
+        const discoveredPools = await fetchGeckoTokenPools(chainId, tokenAddress)
+        const knownPoolAddresses = new Set(chartPairs.map((candidate) => String(candidate.pairAddress).toLowerCase()))
+        const fallbackPools = discoveredPools.filter((candidate) =>
+          !knownPoolAddresses.has(candidate.pairAddress.toLowerCase()))
+        if (fallbackPools.length) {
+          await fetchFromChartPools(fallbackPools)
+        } else if (!chartPairs.length) {
+          chartHistoryStatus = 'no-data'
+        }
+      } catch (error) {
+        console.warn(`GeckoTerminal pool lookup failed for ${chainId}:${tokenAddress}: ${error.message}`)
+        chartHistoryStatus = error?.status === 429 ? 'rate-limited' : 'provider-unavailable'
+      }
     }
+
+    filteredChartPointCount += baseChartPoints.length - chartPoints.length
+    if (chartConfig.intervalSeconds !== chartConfig.baseSeconds || chartConfig.calendarMonth || chartConfig.calendarWeek) {
+      chartPoints = aggregateCandles(chartPoints, chartConfig.intervalSeconds, chartConfig.calendarMonth, chartConfig.calendarWeek)
+    }
+    const livePrice = numberOrNull(pair.priceUsd)
+    const createdAt = numberOrNull(historyPool.pairCreatedAt)
+    const createdAtMs = createdAt === null ? null : createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
+    const beforeSpotFilterCount = chartPoints.length
+    chartPoints = chartPoints.filter((point) =>
+      isUsableOhlcPoint(point, livePrice, chartConfig.intervalSeconds * 1000)
+      && (createdAtMs === null || point.timestamp >= createdAtMs))
+    filteredChartPointCount += beforeSpotFilterCount - chartPoints.length
     chartPoints = chartPoints.slice(-chartConfig.displayLimit)
   }
+
+  let serverHistoryPoints = []
+  if (chartConfig.timeframe) {
+    try {
+      const history = await getServerTrackedMarketHistory(chainId, tokenAddress, interval)
+      serverTrackingConfigured = history.configured
+      serverHistoryPoints = history.points
+    } catch (error) {
+      serverTrackingUnavailable = true
+      console.warn(`Could not read server chart history for ${chainId}:${tokenAddress}: ${error.message}`)
+    }
+
+    const hasProviderHistory = chartPoints.length > 0
+    const createdAt = numberOrNull(pair.pairCreatedAt)
+    const createdAtMs = createdAt === null ? null : createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
+    serverHistoryPoints = createdAtMs === null
+      ? serverHistoryPoints
+      : serverHistoryPoints.filter((point) => point.timestamp >= createdAtMs)
+    chartPoints = mergeTrackedChartPoints(chartPoints, serverHistoryPoints)
+    const livePrice = numberOrNull(pair.priceUsd)
+    const beforeSpotFilterCount = chartPoints.length
+    chartPoints = chartPoints.filter((point) =>
+      isUsableOhlcPoint(point, livePrice, chartConfig.intervalSeconds * 1000))
+    filteredChartPointCount += beforeSpotFilterCount - chartPoints.length
+    chartPoints = chartPoints.slice(-chartConfig.displayLimit)
+
+    if (!hasProviderHistory && serverHistoryPoints.length > 0) {
+      chartHistoryStatus = 'tracked'
+    } else if (!hasProviderHistory && (serverTrackingUnavailable || !serverTrackingConfigured)) {
+      chartHistoryStatus = 'tracking-unavailable'
+    } else if (!hasProviderHistory && serverTrackingConfigured
+      && ['loading', 'unsupported', 'no-data'].includes(chartHistoryStatus)) {
+      chartHistoryStatus = 'tracking-pending'
+    }
+  }
+  const historySource = chartPoints.length === 0
+    ? null
+    : serverHistoryPoints.length > 0
+      ? chartHistoryStatus === 'tracked' ? 'server-tracking' : 'gecko-terminal+server-tracking'
+      : 'gecko-terminal'
 
   const token = [pair.baseToken, pair.quoteToken].find((item) =>
     normalizeTokenAddress(chainId, item?.address) === tokenAddress)
   const createdAt = numberOrNull(pair.pairCreatedAt)
-  const scan = chainId === 'sui' ? null : await scanContract(address, { marketPairs: [pair] })
+  const scan = await scanPromise
   const holderCount = scan?.security.holderCount ?? null
   const holderCountSource = holderCount === null ? null : scan?.security.source ?? null
   const listings = matchingPairs.slice(0, 8).map((listingPair) => {
@@ -1040,8 +1556,21 @@ export async function getTrendingMemecoinDetails(chainId, address, interval = '1
       holderCount,
       holderCountSource,
     },
+    holderDistribution: {
+      source: scan?.security.available ? scan.security.source : null,
+      developerAddress: scan?.security.creatorAddress ?? null,
+      developerPercent: scan?.security.developerPercent ?? null,
+      holders: scan?.security.holders ?? [],
+    },
     listings,
-    chart: { interval, points: chartPoints },
+    chart: {
+      interval,
+      points: chartPoints,
+      filteredPointCount: filteredChartPointCount,
+      historyStartAt: chartPoints[0]?.timestamp ?? null,
+      historyStatus: chartHistoryStatus,
+      historySource,
+    },
   }
 }
 

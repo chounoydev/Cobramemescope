@@ -443,7 +443,7 @@ const newPairsUpdatedAt = ref<Date | null>(null)
 const trendingSearchQuery = ref('')
 const trendingMode = ref<'all' | 'fast' | 'clear' | 'boosted' | 'new'>('all')
 const selectedTrendingChain = ref('all')
-const selectedMarketTimeframe = ref<MarketTimeframe>('h24')
+const selectedMarketTimeframe = ref<MarketTimeframe>('m5')
 const advancedFiltersOpen = ref(false)
 const marketFilterDraft = ref<MarketFilterValues>({
   minMarketCap: '',
@@ -540,14 +540,15 @@ const supportedChains = computed(() => {
 const chainFilteredTrendingCoins = computed(() => selectedTrendingChain.value === 'all'
   ? marketFeedCoins.value
   : marketFeedCoins.value.filter((coin) => coin.chainId === selectedTrendingChain.value))
-const marketFeedCoins = computed(() => trendingMode.value === 'new' ? newPairCoins.value : trendingCoins.value)
+const newPairListingCoins = computed(() => newPairCoins.value.filter((coin) => !coin.promotedVerified))
+const marketFeedCoins = computed(() => trendingMode.value === 'new' ? newPairListingCoins.value : trendingCoins.value)
 const marketFeedLoading = computed(() => trendingMode.value === 'new' ? newPairsLoading.value : trendingLoading.value)
 const marketFeedError = computed(() => trendingMode.value === 'new' ? newPairsError.value : trendingError.value)
 const marketFeedWarning = computed(() => trendingMode.value === 'new' ? newPairsWarning.value : trendingWarning.value)
 const marketFeedUpdatedAt = computed(() => trendingMode.value === 'new' ? newPairsUpdatedAt.value : trendingUpdatedAt.value)
 const marketFeedLoaded = computed(() => trendingMode.value === 'new' ? newPairsLoaded.value : trendingLoaded.value)
 const activeLiquidityChanges = computed(() => trendingMode.value === 'new' ? newPairLiquidityChanges.value : liquidityChanges.value)
-const newPairsTabCount = computed(() => newPairsLoading.value ? '…' : newPairsError.value && !newPairsLoaded.value ? '—' : newPairsLoaded.value ? newPairCoins.value.length : '—')
+const newPairsTabCount = computed(() => newPairsLoading.value ? '…' : newPairsError.value && !newPairsLoaded.value ? '—' : newPairsLoaded.value ? newPairListingCoins.value.length : '—')
 const visibleSavedTrendingCoins = computed(() => savedTrendingCoins.value.filter((coin) => `${coin.name} ${coin.symbol} ${coin.address}`.toLowerCase().includes(query.value.toLowerCase())))
 const savedTrendingLiquidity = computed(() => sumAvailableMetric(savedTrendingCoins.value, 'liquidityUsd'))
 const savedTrendingVolume = computed(() => sumAvailableMetric(savedTrendingCoins.value, 'volume24h'))
@@ -560,6 +561,18 @@ function marketMovement(coin: TrendingMemecoin, timeframe = selectedMarketTimefr
   return movement === null || movement === undefined || !Number.isFinite(movement) ? null : movement
 }
 
+function fastGrowerThreshold(timeframe = selectedMarketTimeframe.value): number {
+  if (timeframe === 'm5') return 2
+  if (timeframe === 'h1') return 5
+  if (timeframe === 'h6') return 10
+  return 20
+}
+
+function isFastGrower(coin: TrendingMemecoin, timeframe = selectedMarketTimeframe.value): boolean {
+  const movement = marketMovement(coin, timeframe)
+  return movement !== null && movement >= fastGrowerThreshold(timeframe)
+}
+
 function filterNumber(value: MarketFilterValue): number | null {
   if (typeof value === 'string' && !value.trim()) return null
   const parsed = Number(value)
@@ -567,10 +580,17 @@ function filterNumber(value: MarketFilterValue): number | null {
 }
 
 function sumAvailableMetric(coins: TrendingMemecoin[], key: 'liquidityUsd' | 'volume24h'): number | null {
-  const values = coins.map((coin) => coin[key]).filter((value): value is number => value !== null && Number.isFinite(value))
-  return values.length === coins.length && values.length > 0
-    ? values.reduce((total, value) => total + value, 0)
-    : null
+  const values = coins.map((coin) => coin[key]).filter((value): value is number => value !== null && value !== undefined && Number.isFinite(value))
+  return values.length ? values.reduce((total, value) => total + value, 0) : null
+}
+
+function marketMetricCoverage(coins: TrendingMemecoin[], key: 'liquidityUsd' | 'volume24h'): string {
+  if (!coins.length) return 'No pairs'
+  const reported = coins.filter((coin) => {
+    const value = coin[key]
+    return value !== null && value !== undefined && Number.isFinite(value)
+  }).length
+  return `${reported}/${coins.length} pairs reported`
 }
 
 function applyMarketFilters() {
@@ -632,7 +652,7 @@ function isMarketQualityPick(coin: TrendingMemecoin) {
     && coin.volume24h >= 1_000
     && (coin.risk.level === 'clear' || coin.risk.level === 'caution')
 }
-const newPairQualityPickCount = computed(() => newPairCoins.value.filter(isMarketQualityPick).length)
+const newPairQualityPickCount = computed(() => newPairListingCoins.value.filter(isMarketQualityPick).length)
 const discoveryBaseCoins = computed(() => {
   const search = trendingSearchQuery.value.trim().toLowerCase()
   const minMarketCap = filterNumber(appliedMarketFilters.value.minMarketCap)
@@ -662,12 +682,14 @@ const discoveryBaseCoins = computed(() => {
   })
 })
 const visibleTrendingCoins = computed(() => {
-  if (trendingMode.value === 'fast') return discoveryBaseCoins.value.filter((coin) => (marketMovement(coin) ?? -Infinity) >= 20)
+  if (trendingMode.value === 'fast') return discoveryBaseCoins.value.filter((coin) => isFastGrower(coin))
   if (trendingMode.value === 'clear') return discoveryBaseCoins.value.filter((coin) => coin.risk.level === 'clear')
   if (trendingMode.value === 'boosted') return discoveryBaseCoins.value.filter((coin) => coin.promoted)
   return discoveryBaseCoins.value
 })
 const sortedTrendingCoins = computed(() => [...visibleTrendingCoins.value].sort((a, b) => {
+  const paidPromotionOrder = Number(Boolean(b.promotedVerified)) - Number(Boolean(a.promotedVerified))
+  if (paidPromotionOrder) return paidPromotionOrder
   if (trendingMode.value === 'new') return (b.pairCreatedAt ?? 0) - (a.pairCreatedAt ?? 0)
   const aMovement = marketMovement(a)
   const bMovement = marketMovement(b)
@@ -675,11 +697,14 @@ const sortedTrendingCoins = computed(() => [...visibleTrendingCoins.value].sort(
     ? bMovement === null ? 0 : 1
     : bMovement === null ? -1 : bMovement - aMovement
   const qualityOrder = (b.qualityScore ?? -1) - (a.qualityScore ?? -1)
-  if (trendingMode.value === 'fast') return movementOrder || qualityOrder || a.rank - b.rank
+  if (trendingMode.value === 'fast') {
+    const solanaPriority = Number(b.chainId === 'solana') - Number(a.chainId === 'solana')
+    return solanaPriority || movementOrder || qualityOrder || a.rank - b.rank
+  }
   if (trendingMode.value === 'boosted') return b.boostAmount - a.boostAmount || qualityOrder || movementOrder || a.rank - b.rank
   return qualityOrder || movementOrder || a.rank - b.rank
 }))
-const displayedTrendingCoins = computed(() => sortedTrendingCoins.value.slice(0, 200))
+const displayedTrendingCoins = computed(() => sortedTrendingCoins.value.slice(0, 400))
 const unreadNotificationCount = computed(() => watchlistAlerts.value.filter((alert) => !alert.read).length + donationNotifications.value.filter((notification) => !notification.read).length)
 const tickerTrendingCoins = computed(() => {
   const seen = new Set<string>()
@@ -702,8 +727,8 @@ const freshPairCount = computed(() => !marketFeedCoins.value.length && (marketFe
   : visibleTrendingCoins.value.filter((coin) => coin.marketStatus === 'LIVE').length)
 const fastGrowerCount = computed(() => !marketFeedCoins.value.length && (marketFeedError.value || marketFeedLoading.value || !marketFeedLoaded.value)
   ? null
-  : visibleTrendingCoins.value.filter((coin) => (marketMovement(coin) ?? -Infinity) >= 20).length)
-const fastGrowerTabCount = computed(() => discoveryBaseCoins.value.filter((coin) => (marketMovement(coin) ?? -Infinity) >= 20).length)
+  : visibleTrendingCoins.value.filter((coin) => isFastGrower(coin)).length)
+const fastGrowerTabCount = computed(() => discoveryBaseCoins.value.filter((coin) => isFastGrower(coin)).length)
 const reviewClearCount = computed(() => discoveryBaseCoins.value.filter((coin) => coin.risk.level === 'clear').length)
 const boostedCoinCount = computed(() => discoveryBaseCoins.value.filter((coin) => coin.promoted).length)
 
@@ -882,6 +907,16 @@ function selectTrendingMode(mode: 'all' | 'fast' | 'clear' | 'boosted' | 'new') 
 function refreshCurrentMarketFeed() {
   if (trendingMode.value === 'new') void loadNewPairs()
   else void loadTrending()
+}
+
+function handleMarketVisibilityChange() {
+  if (document.visibilityState !== 'visible') return
+  if (trendingMode.value === 'new') {
+    void loadNewPairs()
+  } else {
+    void loadTrending()
+    void loadNewPairs()
+  }
 }
 
 async function loadLandingEvents() {
@@ -1304,6 +1339,7 @@ async function runScan() {
 }
 
 let refreshTimer: number | undefined
+let newPairsRefreshTimer: number | undefined
 let siteThemeTimer: number | undefined
 let landingSlideTimer: number | undefined
 let ownerDashboardTimer: number | undefined
@@ -1554,8 +1590,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.19.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.19.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.21.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.21.apk'
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -1576,20 +1612,28 @@ onMounted(() => {
     })
   }
   window.addEventListener('popstate', handleHistoryNavigation)
+  document.addEventListener('visibilitychange', handleMarketVisibilityChange)
   window.addEventListener('beforeinstallprompt', captureInstallPrompt)
   window.addEventListener('appinstalled', markPwaInstalled)
   isPwaInstalled.value = isRunningInstalledApp()
   void recordSiteActivity('site_visit')
   void loadSiteTheme()
-  void loadLandingEvents()
   void loadMarket()
-  void loadTrending()
+  if (document.visibilityState === 'visible') {
+    void loadLandingEvents()
+    void loadTrending()
+    void loadNewPairs()
+  }
   void refreshSavedTrendingMarkets()
   refreshTimer = window.setInterval(() => {
+    if (document.visibilityState !== 'visible') return
     void loadLandingEvents()
     if (trendingMode.value === 'new') void loadNewPairs()
     else void loadTrending()
   }, 30_000)
+  newPairsRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && trendingMode.value !== 'new') void loadNewPairs()
+  }, 60_000)
   siteThemeTimer = window.setInterval(() => { void loadSiteTheme() }, 15_000)
 
   landingSlideTimer = window.setInterval(() => {
@@ -1612,9 +1656,11 @@ onMounted(() => {
 onUnmounted(() => {
   if (appStateListener) void appStateListener.remove()
   window.removeEventListener('popstate', handleHistoryNavigation)
+  document.removeEventListener('visibilitychange', handleMarketVisibilityChange)
   window.removeEventListener('beforeinstallprompt', captureInstallPrompt)
   window.removeEventListener('appinstalled', markPwaInstalled)
   window.clearInterval(refreshTimer)
+  window.clearInterval(newPairsRefreshTimer)
   window.clearInterval(siteThemeTimer)
   window.clearInterval(landingSlideTimer)
   window.clearInterval(ownerDashboardTimer)
@@ -2155,7 +2201,7 @@ onUnmounted(() => {
         </div>
 
         <template v-if="activePage === 'markets'">
-          <div class="market-totals"><div><span>FRESH PAIRS</span><strong>{{ freshPairCount === null ? 'N/A' : freshPairCount }}</strong></div><div><span>COMBINED LIQUIDITY</span><strong>{{ formatMarketTotal(totalTrendingLiquidity) }}</strong></div><div><span>24H VOLUME</span><strong>{{ formatMarketTotal(totalTrendingVolume) }}</strong></div><div><span>FAST GROWERS · {{ selectedMarketTimeframe.toUpperCase() }}</span><strong>{{ fastGrowerCount === null ? 'N/A' : fastGrowerCount }}</strong></div></div>
+          <div class="market-totals"><div><span>FRESH PAIRS</span><strong>{{ freshPairCount === null ? 'N/A' : freshPairCount }}</strong></div><div><span>COMBINED LIQUIDITY</span><strong>{{ formatMarketTotal(totalTrendingLiquidity) }}</strong><small>{{ marketMetricCoverage(visibleTrendingCoins, 'liquidityUsd') }}</small></div><div><span>24H VOLUME</span><strong>{{ formatMarketTotal(totalTrendingVolume) }}</strong><small>{{ marketMetricCoverage(visibleTrendingCoins, 'volume24h') }}</small></div><div><span>FAST GROWERS · {{ selectedMarketTimeframe.toUpperCase() }}</span><strong>{{ fastGrowerCount === null ? 'N/A' : fastGrowerCount }}</strong></div></div>
           <div class="market-timeframes" role="group" aria-label="Price movement timeframe">
             <span>PRICE MOVE</span>
             <button v-for="timeframe in (['m5', 'h1', 'h6', 'h24'] as const)" :key="timeframe" type="button" :class="{ active: selectedMarketTimeframe === timeframe }" :aria-pressed="selectedMarketTimeframe === timeframe" @click="selectedMarketTimeframe = timeframe">{{ timeframe === 'm5' ? '5M' : timeframe === 'h1' ? '1H' : timeframe === 'h6' ? '6H' : '24H' }}</button>
@@ -2164,7 +2210,7 @@ onUnmounted(() => {
           <div class="discovery-controls">
             <div class="discovery-tabs" role="tablist" aria-label="Filter new launches">
               <button type="button" role="tab" :aria-selected="trendingMode === 'all'" :class="{ active: trendingMode === 'all' }" @click="selectTrendingMode('all')">ALL LAUNCHES <span>{{ discoveryBaseCoins.length }}</span></button>
-              <button type="button" role="tab" :aria-selected="trendingMode === 'fast'" :class="{ active: trendingMode === 'fast' }" @click="selectTrendingMode('fast')">FAST GROWERS <span>{{ fastGrowerTabCount }}</span></button>
+              <button type="button" role="tab" title="Fast movers use 5m ≥2%, 1h ≥5%, 6h ≥10%, or 24h ≥20%; Solana movers are ranked first." :aria-selected="trendingMode === 'fast'" :class="{ active: trendingMode === 'fast' }" @click="selectTrendingMode('fast')">FAST GROWERS <span>{{ fastGrowerTabCount }}</span></button>
               <button type="button" role="tab" :aria-selected="trendingMode === 'clear'" :class="{ active: trendingMode === 'clear' }" @click="selectTrendingMode('clear')">REVIEW CLEAR <span>{{ reviewClearCount }}</span></button>
               <button type="button" role="tab" :aria-selected="trendingMode === 'boosted'" :class="{ active: trendingMode === 'boosted' }" @click="selectTrendingMode('boosted')">BOOSTED COINS <span>{{ boostedCoinCount }}</span></button>
               <button type="button" role="tab" :aria-selected="trendingMode === 'new'" :class="{ active: trendingMode === 'new' }" @click="selectTrendingMode('new')">NEW PAIRS <span>{{ newPairsTabCount }}</span></button>
@@ -2249,7 +2295,7 @@ onUnmounted(() => {
         </template>
 
         <template v-else>
-          <div class="market-totals"><div><span>PINNED FRESH TOKENS</span><strong>{{ savedTrendingCoins.length }}</strong></div><div><span>LAST KNOWN LIQUIDITY</span><strong>{{ formatMarketTotal(savedTrendingLiquidity) }}</strong></div><div><span>LAST KNOWN 24H VOLUME</span><strong>{{ formatMarketTotal(savedTrendingVolume) }}</strong></div><div><span>OLDER WATCHLIST</span><strong>{{ favorites.length }}</strong></div></div>
+          <div class="market-totals"><div><span>PINNED FRESH TOKENS</span><strong>{{ savedTrendingCoins.length }}</strong></div><div><span>LAST KNOWN LIQUIDITY</span><strong>{{ formatMarketTotal(savedTrendingLiquidity) }}</strong><small>{{ marketMetricCoverage(savedTrendingCoins, 'liquidityUsd') }}</small></div><div><span>LAST KNOWN 24H VOLUME</span><strong>{{ formatMarketTotal(savedTrendingVolume) }}</strong><small>{{ marketMetricCoverage(savedTrendingCoins, 'volume24h') }}</small></div><div><span>OLDER WATCHLIST</span><strong>{{ favorites.length }}</strong></div></div>
           <div class="market-controls"><div class="market-caption">PINNED NEW TOKENS <span>· {{ visibleSavedTrendingCoins.length }} saved</span></div><label class="market-search"><span>⌕</span><input v-model="query" type="search" placeholder="Filter name, ticker, address" aria-label="Filter watchlist tokens" /></label></div>
           <TrendingTable :coins="visibleSavedTrendingCoins" :watchlist-keys="savedTrendingKeys" :liquidity-changes="liquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
           <section v-if="visibleCoins.length" class="older-watchlist"><div class="market-caption">OLDER MARKET ASSETS <span>· {{ visibleCoins.length }} saved</span></div><div id="coin-table"><CoinTable :coins="visibleCoins" :favorites="favorites" :loading="loading" filter="Watchlist" @select="selectedListedCoin = $event" @toggle-favorite="toggleFavorite" @sort="sortKey = $event" /></div></section>

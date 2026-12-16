@@ -10,6 +10,7 @@ import { addStaffWallet, deleteLandingEvent, deleteStaffWallet, listLandingEvent
 import { saveSeasonalTheme, seasonalThemes } from '../services/siteTheme.js'
 import { awardCobraPoints, COBRA_POINTS_SUPPLY, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
 import { listCobraGameConfigs } from '../services/cobraGames.js'
+import { approvePaidPromotion, getPaidPromotionsAwaitingApproval } from '../services/promotions.js'
 
 const router = Router()
 const dashboardLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
@@ -595,6 +596,23 @@ function isSolanaWalletAddress(address) {
 router.get('/access', requireOwnerOrStaffWalletAuth, (request, response) => {
   response.set('Cache-Control', 'private, no-store')
   response.json({ role: request.user.role, walletAddress: request.user.walletAddress })
+})
+
+router.get('/promotions', requireOwnerOrStaffWalletAuth, async (_request, response, next) => {
+  try {
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ promotions: await getPaidPromotionsAwaitingApproval() })
+  } catch (error) { next(error) }
+})
+
+router.post('/promotions/:id/approve', requireOwnerOrStaffWalletAuth, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.status(400).json({ error: 'Invalid promotion id.' })
+  try {
+    const promotion = await approvePaidPromotion(request.params.id)
+    if (!promotion) return response.status(409).json({ error: 'This paid promotion is no longer awaiting approval.' })
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ promotion })
+  } catch (error) { next(error) }
 })
 
 router.put('/theme', requireOwnerWalletAuth, async (request, response, next) => {

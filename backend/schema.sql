@@ -5,6 +5,21 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS password_reset_tokens_user_id_idx
+  ON password_reset_tokens (user_id);
+
+CREATE INDEX IF NOT EXISTS password_reset_tokens_expires_at_idx
+  ON password_reset_tokens (expires_at);
+
 CREATE TABLE IF NOT EXISTS user_profiles (
   identity_key TEXT PRIMARY KEY,
   email TEXT,
@@ -156,3 +171,26 @@ CREATE INDEX IF NOT EXISTS user_login_events_auth_type_idx ON user_login_events 
 CREATE INDEX IF NOT EXISTS site_activity_events_created_at_idx ON site_activity_events (created_at);
 CREATE INDEX IF NOT EXISTS site_activity_events_event_type_idx ON site_activity_events (event_type);
 CREATE INDEX IF NOT EXISTS landing_events_display_order_idx ON landing_events (display_order, id);
+
+CREATE TABLE IF NOT EXISTS market_price_snapshots (
+  chain_id TEXT NOT NULL,
+  token_address TEXT NOT NULL,
+  sampled_at TIMESTAMPTZ NOT NULL,
+  price_usd NUMERIC NOT NULL CHECK (price_usd > 0),
+  market_cap_usd NUMERIC CHECK (market_cap_usd IS NULL OR market_cap_usd > 0),
+  PRIMARY KEY (chain_id, token_address, sampled_at)
+);
+
+CREATE INDEX IF NOT EXISTS market_price_snapshots_sampled_at_idx
+  ON market_price_snapshots (sampled_at);
+
+CREATE TABLE IF NOT EXISTS market_history_tracked_tokens (
+  chain_id TEXT NOT NULL,
+  token_address TEXT NOT NULL,
+  tracked_at TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (chain_id, token_address)
+);
+
+CREATE INDEX IF NOT EXISTS market_history_tracked_tokens_last_seen_at_idx
+  ON market_history_tracked_tokens (last_seen_at);

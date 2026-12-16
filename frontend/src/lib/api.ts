@@ -85,6 +85,18 @@ export type TrendingMemecoinDetails = {
     holderCount: number | null
     holderCountSource: string | null
   }
+  holderDistribution: {
+    source: string | null
+    developerAddress: string | null
+    developerPercent: number | null
+    holders: {
+      address: string
+      percent: number | null
+      insider: boolean
+      tag: string | null
+      developer?: boolean
+    }[]
+  }
   listings: {
     dex: string
     pairAddress: string
@@ -92,10 +104,26 @@ export type TrendingMemecoinDetails = {
     liquidityUsd: number | null
     pairCreatedAt: number | null
   }[]
-  chart: { interval: string; points: { timestamp: number; open: number; high: number; low: number; close: number; priceUsd: number; volumeUsd: number }[] }
+  chart: {
+    interval: string
+    points: {
+      timestamp: number
+      open: number
+      high: number
+      low: number
+      close: number
+      priceUsd: number
+      volumeUsd: number
+      marketCapUsd?: number | null
+    }[]
+    filteredPointCount?: number
+    historyStartAt?: number | null
+    historyStatus?: 'live-only' | 'unsupported' | 'loading' | 'available' | 'partial' | 'stale' | 'no-data' | 'rate-limited' | 'provider-unavailable' | 'tracked' | 'tracking-pending' | 'tracking-unavailable'
+    historySource?: 'server-tracking' | 'gecko-terminal' | 'gecko-terminal+server-tracking' | null
+  }
 }
 
-export type MarketChartInterval = '1m' | '5m' | '1h' | '2h' | '3h' | '5h' | '8h' | '1d' | '1mo'
+export type MarketChartInterval = '5s' | '15s' | '30s' | '1m' | '5m' | '15m' | '30m' | '1h' | '2h' | '3h' | '5h' | '8h' | '1d' | '1w' | '1mo'
 
 export type TrackedMarketUpdate = {
   chainId: string
@@ -367,6 +395,22 @@ export type TokenPromotionOrder = {
   solPriceUsd: number
 }
 
+export type AdminPaidPromotion = {
+  id: string
+  name: string
+  symbol: string
+  address: string
+  image: string
+  website: string
+  social: string
+  description: string
+  days: number
+  currency: PromotionCurrency
+  price_amount: number
+  payment_signature: string
+  created_at: string
+}
+
 export async function fetchPromotionOptions(): Promise<PromotionOptions> {
   const response = await fetch(`${apiBaseUrl}/api/promotions/options`, { cache: 'no-store' })
   const payload = await readApiResponse<PromotionOptions & { error?: string }>(response, 'Could not load promotion pricing.')
@@ -406,14 +450,16 @@ export async function uploadTokenPromotionImage(token: string, file: File): Prom
   return payload.url.startsWith('http') ? payload.url : `${apiBaseUrl}${payload.url}`
 }
 
-export async function verifyTokenPromotionPayment(token: string, promotionId: string | number, signature: string): Promise<void> {
+export async function verifyTokenPromotionPayment(token: string, promotionId: string | number, signature: string): Promise<{ status: 'paid' | 'listed'; pendingApproval: boolean }> {
   const response = await fetch(`${apiBaseUrl}/api/promotions/${encodeURIComponent(promotionId)}/verify-payment`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ signature }),
   })
-  const payload = await readApiResponse<{ error?: string }>(response, 'Could not verify this payment.')
+  const payload = await readApiResponse<{ status?: 'paid' | 'listed'; pendingApproval?: boolean; error?: string }>(response, 'Could not verify this payment.')
   if (!response.ok) throw new Error(payload.error || 'Could not verify this payment.')
+  if (payload.status !== 'paid' && payload.status !== 'listed') throw new Error('The promotion review status was not returned.')
+  return { status: payload.status, pendingApproval: payload.pendingApproval === true }
 }
 export type SeasonalTheme = 'none' | 'christmas' | 'halloween' | 'new-year'
 const seasonalThemeValues = new Set<string>(['none', 'christmas', 'halloween', 'new-year'])
@@ -513,7 +559,7 @@ async function readApiResponse<T extends { error?: string }>(response: Response,
 }
 
 export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; excludedChange24h: number; stale: boolean; warnings: string[] }> {
-  const response = await fetch(`${apiBaseUrl}/api/market/trending?limit=100`, {
+  const response = await fetch(`${apiBaseUrl}/api/market/trending?limit=400`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(30_000),
   })
@@ -531,7 +577,7 @@ export async function fetchTrendingMemecoins(): Promise<{ coins: TrendingMemecoi
 }
 
 export async function fetchNewPairs(): Promise<{ coins: TrendingMemecoin[]; updatedAt: string; windowDays: number; refreshSeconds: number; stale: boolean; warnings: string[] }> {
-  const response = await fetch(`${apiBaseUrl}/api/market/trending/pairs?limit=200`, {
+  const response = await fetch(`${apiBaseUrl}/api/market/trending/pairs?limit=400`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(30_000),
   })
@@ -608,6 +654,19 @@ async function adminRequest<T>(token: string, path: string, init: RequestInit = 
 
 export function fetchAdminAccess(token: string): Promise<{ role: 'owner' | 'staff'; walletAddress: string }> {
   return adminRequest(token, '/api/admin/access')
+}
+
+export async function fetchAdminPaidPromotions(token: string): Promise<AdminPaidPromotion[]> {
+  const payload = await adminRequest<{ promotions?: AdminPaidPromotion[] }>(token, '/api/admin/promotions')
+  if (!Array.isArray(payload.promotions)) throw new Error('The paid promotion review queue was not returned.')
+  return payload.promotions
+}
+
+export async function approveAdminPaidPromotion(token: string, promotionId: string): Promise<void> {
+  const payload = await adminRequest<{ promotion?: { id?: string } }>(token, `/api/admin/promotions/${encodeURIComponent(promotionId)}/approve`, {
+    method: 'POST',
+  })
+  if (!payload.promotion?.id) throw new Error('The approved promotion was not returned.')
 }
 
 export async function fetchAdminChatMessages(token: string): Promise<AdminChatMessage[]> {
@@ -999,6 +1058,26 @@ export function loginWithEmail(email: string, password: string) {
 
 export function registerWithEmail(email: string, password: string, username: string, inviteCode = '') {
   return emailAuth('register', email, password, username, inviteCode)
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  const response = await fetch(`${apiBaseUrl}/api/auth/password/forgot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  })
+  const payload = await readApiResponse<{ error?: string }>(response, 'Could not request a password reset.')
+  if (!response.ok) throw new Error(payload.error || 'Could not request a password reset.')
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  const response = await fetch(`${apiBaseUrl}/api/auth/password/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, password }),
+  })
+  const payload = await readApiResponse<{ error?: string }>(response, 'Could not reset your password.')
+  if (!response.ok) throw new Error(payload.error || 'Could not reset your password.')
 }
 
 export async function checkUsernameAvailability(username: string): Promise<boolean> {
