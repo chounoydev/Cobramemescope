@@ -68,7 +68,7 @@
     },
     {
       "path": "/api/cron/market-history",
-      "schedule": "*/5 * * * *"
+      "schedule": "0 1 * * *"
     }
   ]
 }

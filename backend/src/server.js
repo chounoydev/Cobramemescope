@@ -133,7 +133,7 @@ app.get('/api/cron/market-history', async (request, response, next) => {
   if (
     process.env.VERCEL !== '1'
     || !request.get('user-agent')?.startsWith('vercel-cron/')
-    || request.get('x-vercel-cron-schedule') !== '*/5 * * * *'
+    || request.get('x-vercel-cron-schedule') !== '0 1 * * *'
   ) {
     return response.status(404).json({ error: 'Not found.' })
   }
