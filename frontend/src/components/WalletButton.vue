@@ -2161,7 +2161,7 @@ onBeforeUnmount(() => {
   .wallet-dialog { width: 100%; max-height: calc(100dvh - env(safe-area-inset-top)); padding: 22px 18px max(22px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
   .dialog-header { top: 0; margin: -22px -18px 0; padding: max(14px, env(safe-area-inset-top)) 18px 12px; }
   .auth-dialog .dialog-header { top: 0; margin: -22px -18px 0; padding: max(14px, env(safe-area-inset-top)) 18px 12px; }
-  .dialog-close { width: 48px; height: 48px; flex-basis: 48px; border-color: #66784c; background: #273322; color: #d7edaa; font-size: 30px; box-shadow: 0 3px 12px rgb(0 0 0 / 25%); }
+  .wallet-dialog:not(.auth-dialog) .dialog-close { width: 48px; height: 48px; flex-basis: 48px; border-color: #66784c; background: #273322; color: #d7edaa; font-size: 30px; box-shadow: 0 3px 12px rgb(0 0 0 / 25%); }
   .dialog-header h2 { font-size: 24px; }
   .invite-preference { padding: 12px; }
   .invite-link-row { align-items: stretch; }
