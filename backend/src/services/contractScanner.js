@@ -418,6 +418,7 @@ export async function scanContract(input, { marketPairs, identityPairs } = {}) {
       imageUrl,
     },
     market: pair ? {
+      chainId: pair.chainId || identityChainId || null,
       dex: pair.dexId || 'DEX',
       pairAddress: pair.pairAddress || '',
       url: pair.url || '',

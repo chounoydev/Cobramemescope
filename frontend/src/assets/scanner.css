@@ -1081,6 +1081,11 @@ body { min-width: 0; background: var(--desk-paper); color: var(--desk-ink); }
 }
 
 @media (max-width: 900px), (pointer: coarse), (max-height: 500px) {
+  .scanner-shell {
+    --mobile-header-height: 64px;
+    --mobile-nav-height: calc(129px + max(8px, env(safe-area-inset-bottom)));
+  }
+
   body .scanner-shell > .scanner-sidebar {
     position: relative !important;
     transform: none !important;

@@ -8,7 +8,6 @@ import AdsBanner from './components/AdsBanner.vue'
 import AdminChatDashboard from './components/AdminChatDashboard.vue'
 import AdminContentDashboard from './components/AdminContentDashboard.vue'
 import AssistantChat from './components/AssistantChat.vue'
-import GamesPage from './components/GamesPage.vue'
 import CoinTable from './components/CoinTable.vue'
 import CoinMarketDetail from './components/CoinMarketDetail.vue'
 import DonateButton from './components/DonateButton.vue'
@@ -17,6 +16,7 @@ import OwnerDonorDashboard from './components/OwnerDonorDashboard.vue'
 import ScanReport from './components/ScanReport.vue'
 import TokenLogo from './components/TokenLogo.vue'
 import TaskCenter from './components/TaskCenter.vue'
+import HolderRewardsPage from './components/HolderRewardsPage.vue'
 import RewardsLeaderboardPage from './components/RewardsLeaderboardPage.vue'
 import PromoteToken from './components/PromoteToken.vue'
 import TrendingTable from './components/TrendingTable.vue'
@@ -26,7 +26,7 @@ import { formatCurrency } from './lib/currency'
 
 type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'games' | 'leaderboard' | 'promote'
 type AdminSection = 'content' | 'donors' | 'chat'
-type WalletSession = { address: string; token: string; username?: string } | null
+type WalletSession = { address: string; token: string; username?: string; authType?: string } | null
 type AndroidAppUpdate = { versionName: string; versionCode: number; downloadUrl: string }
 type MarketTimeframe = 'm5' | 'h1' | 'h6' | 'h24'
 type MarketFilterValue = string | number
@@ -52,7 +52,7 @@ const appPagePaths: Record<AppPage, string> = {
   markets: '/markets',
   watchlist: '/watchlist',
   tasks: '/task',
-  games: '/games',
+  games: '/holders-rewards',
   leaderboard: '/leaderboard',
   promote: '/promote',
 }
@@ -63,6 +63,7 @@ const appPagesByPath: Record<string, AppPage> = {
   '/watchlist': 'watchlist',
   '/task': 'tasks',
   '/tasks': 'tasks',
+  '/holders-rewards': 'games',
   '/games': 'games',
   '/leaderboard': 'leaderboard',
   '/promote': 'promote',
@@ -204,6 +205,7 @@ const halloweenMessageVisible = ref(false)
 let halloweenMessageTimer: number | undefined
 let siteThemeLoadErrorLogged = false
 const trendingFeedCacheStorageKey = 'memescope-trending-feed-cache-v1'
+const newPairsFeedCacheStorageKey = 'memescope-new-pairs-feed-cache-v1'
 const trendingFeedCacheMaxAgeMs = 6 * 60 * 60 * 1000
 const trendingWatchlistStorageKey = 'memescope-trending-watchlist'
 const explicitTrendingWatchlistMigrationKey = 'memescope-explicit-trending-watchlist-v1'
@@ -279,6 +281,32 @@ function cacheTrendingFeed(coins: TrendingMemecoin[], updatedAt: string) {
     localStorage.setItem(trendingFeedCacheStorageKey, JSON.stringify({ coins, updatedAt }))
   } catch (error) {
     console.warn('Could not cache the launch feed in this browser:', error)
+  }
+}
+
+function readCachedNewPairsFeed() {
+  try {
+    const cached = JSON.parse(localStorage.getItem(newPairsFeedCacheStorageKey) || 'null') as {
+      coins?: unknown
+      updatedAt?: unknown
+    } | null
+    if (!cached || !Array.isArray(cached.coins) || typeof cached.updatedAt !== 'string') return null
+    const updatedAt = new Date(cached.updatedAt)
+    if (!Number.isFinite(updatedAt.getTime()) || Date.now() - updatedAt.getTime() > trendingFeedCacheMaxAgeMs) return null
+    const coins = cached.coins.filter(isTrendingMemecoin).map(normalizeTrackedListing)
+    return coins.length ? { coins, updatedAt } : null
+  } catch (error) {
+    console.warn('Could not read the cached new-pair feed:', error)
+    return null
+  }
+}
+
+function cacheNewPairsFeed(coins: TrendingMemecoin[], updatedAt: string) {
+  if (!coins.length) return
+  try {
+    localStorage.setItem(newPairsFeedCacheStorageKey, JSON.stringify({ coins, updatedAt }))
+  } catch (error) {
+    console.warn('Could not cache the new-pair feed in this browser:', error)
   }
 }
 
@@ -423,8 +451,9 @@ const assistantScanContext = computed(() => {
 const scanLoading = ref(false)
 const scanError = ref('')
 const cachedTrendingFeed = readCachedTrendingFeed()
+const cachedNewPairsFeed = readCachedNewPairsFeed()
 const trendingCoins = ref<TrendingMemecoin[]>(cachedTrendingFeed?.coins ?? [])
-const newPairCoins = ref<TrendingMemecoin[]>([])
+const newPairCoins = ref<TrendingMemecoin[]>(cachedNewPairsFeed?.coins ?? [])
 const liquidityChanges = ref<Record<string, { amount: number; percent: number } | null>>({})
 const newPairLiquidityChanges = ref<Record<string, { amount: number; percent: number } | null>>({})
 const selectedMarketCoin = ref<TrendingMemecoin | null>(null)
@@ -438,8 +467,8 @@ const newPairsLoading = ref(false)
 const newPairsError = ref('')
 const newPairsWarning = ref('')
 const newPairsQualityOnly = ref(false)
-const newPairsLoaded = ref(false)
-const newPairsUpdatedAt = ref<Date | null>(null)
+const newPairsLoaded = ref(cachedNewPairsFeed !== null)
+const newPairsUpdatedAt = ref<Date | null>(cachedNewPairsFeed?.updatedAt ?? null)
 const trendingSearchQuery = ref('')
 const trendingMode = ref<'all' | 'fast' | 'clear' | 'boosted' | 'new'>('all')
 const selectedTrendingChain = ref('all')
@@ -487,7 +516,7 @@ const pageHeading = computed(() => {
   if (activePage.value === 'landing') return 'Home & announcement'
   if (activePage.value === 'scanner') return 'Analyze token'
   if (activePage.value === 'watchlist') return 'Your watchlist'
-  if (activePage.value === 'games') return 'Points arcade'
+  if (activePage.value === 'games') return 'Holders rewards'
   if (activePage.value === 'leaderboard') return 'Community leaderboard'
   return 'New & moving'
 })
@@ -541,7 +570,20 @@ const chainFilteredTrendingCoins = computed(() => selectedTrendingChain.value ==
   ? marketFeedCoins.value
   : marketFeedCoins.value.filter((coin) => coin.chainId === selectedTrendingChain.value))
 const newPairListingCoins = computed(() => newPairCoins.value.filter((coin) => !coin.promotedVerified))
-const marketFeedCoins = computed(() => trendingMode.value === 'new' ? newPairListingCoins.value : trendingCoins.value)
+function marketFeedCoinKey(coin: TrendingMemecoin) {
+  const chainId = coin.chainId.trim().toLowerCase()
+  const address = coin.address.trim()
+  return `${chainId}:${chainId === 'solana' || chainId === 'sui' ? address : address.toLowerCase()}`
+}
+const allLaunchCoins = computed(() => {
+  const coinsByKey = new Map(trendingCoins.value.map((coin) => [marketFeedCoinKey(coin), coin]))
+  for (const coin of newPairListingCoins.value) {
+    const key = marketFeedCoinKey(coin)
+    if (!coinsByKey.has(key)) coinsByKey.set(key, coin)
+  }
+  return [...coinsByKey.values()]
+})
+const marketFeedCoins = computed(() => trendingMode.value === 'new' ? newPairListingCoins.value : allLaunchCoins.value)
 const marketFeedLoading = computed(() => trendingMode.value === 'new' ? newPairsLoading.value : trendingLoading.value)
 const marketFeedError = computed(() => trendingMode.value === 'new' ? newPairsError.value : trendingError.value)
 const marketFeedWarning = computed(() => trendingMode.value === 'new' ? newPairsWarning.value : trendingWarning.value)
@@ -867,7 +909,10 @@ async function loadTrending() {
       trendingError.value = 'The live feed is temporarily unavailable. Showing the last successful market update.'
     }
   } catch (error) {
-    trendingError.value = error instanceof Error ? error.message : 'Could not load recent launches.'
+    const message = error instanceof Error ? error.message : 'Could not load recent launches.'
+    trendingError.value = trendingCoins.value.length
+      ? 'The live feed is temporarily unavailable. Showing the last successful market update.'
+      : message
   } finally {
     trendingLoading.value = false
   }
@@ -886,9 +931,13 @@ async function loadNewPairs() {
     newPairsUpdatedAt.value = new Date(result.updatedAt)
     newPairsLoaded.value = true
     newPairsWarning.value = result.warnings.join(' ')
+    cacheNewPairsFeed(result.coins, result.updatedAt)
     if (result.stale) newPairsError.value = 'The live new-pair feed is temporarily unavailable. Showing the last successful update.'
   } catch (error) {
-    newPairsError.value = error instanceof Error ? error.message : 'Could not load recently created pairs.'
+    const message = error instanceof Error ? error.message : 'Could not load recently created pairs.'
+    newPairsError.value = newPairCoins.value.length
+      ? 'The live new-pair feed is temporarily unavailable. Showing the last successful update.'
+      : message
   } finally {
     newPairsLoading.value = false
   }
@@ -1179,6 +1228,10 @@ function openPromotions() {
 
 function openAccountLogin() {
   window.dispatchEvent(new Event('memescope:open-login'))
+}
+
+function openWalletLogin() {
+  window.dispatchEvent(new CustomEvent('memescope:open-login', { detail: { wallet: true } }))
 }
 
 function navigateToLanding() {
@@ -1769,7 +1822,7 @@ onUnmounted(() => {
         <button type="button" :class="{ selected: activePage === 'markets' }" :aria-current="activePage === 'markets' ? 'page' : undefined" @click="activePage = 'markets'">market tape<i>↗</i></button>
         <button type="button" :class="{ selected: activePage === 'watchlist' }" :aria-current="activePage === 'watchlist' ? 'page' : undefined" @click="activePage = 'watchlist'">watchlist<i class="nav-watchlist-icon"><span aria-hidden="true">☆</span><small>{{ (favorites.length + savedTrendingCoins.length).toString().padStart(2, '0') }}</small></i></button>
         <button type="button" :class="{ selected: activePage === 'tasks' }" :aria-current="activePage === 'tasks' ? 'page' : undefined" @click="openTaskCenter">tasks<i>+</i></button>
-        <button type="button" :class="{ selected: activePage === 'games' }" :aria-current="activePage === 'games' ? 'page' : undefined" @click="activePage = 'games'">points arcade<i>✦</i></button>
+        <button type="button" :class="{ selected: activePage === 'games' }" :aria-current="activePage === 'games' ? 'page' : undefined" @click="activePage = 'games'">holders rewards<i>✦</i></button>
         <button type="button" :class="{ selected: activePage === 'leaderboard' }" :aria-current="activePage === 'leaderboard' ? 'page' : undefined" @click="openLeaderboard">leaderboard<i class="nav-leaderboard-icon"><Trophy aria-hidden="true" /></i></button>
         <button type="button" :class="{ selected: activePage === 'promote' }" :aria-current="activePage === 'promote' ? 'page' : undefined" @click="openPromotions">promote<i>↗</i></button>
       </nav>
@@ -1822,6 +1875,7 @@ onUnmounted(() => {
           </div>
           <DonateButton @transaction="recordDonationNotification" @transaction-failed="recordDonationFailure" />
           <WalletButton @wallet-session="handleWalletSession" @wallet-signed-out="handleWalletSignedOut" @wallet-banned="handleWalletBanned" @account-deleted="handleAccountDeleted" />
+          <AssistantChat class="topbar-launcher" :scan-context="assistantScanContext" :auth-token="walletSession?.token || ''" />
         </div>
       </header>
 
@@ -2127,6 +2181,17 @@ onUnmounted(() => {
               RETRY REWARD CHECK
               <span aria-hidden="true">↻</span>
             </button>
+            <a
+              v-else-if="!isPwaInstalled && isAndroidDevice"
+              class="mobile-install-button"
+              href="/downloads/SHIBA-RUG-CHECKER-v1.23.apk"
+              download="SHIBA-RUG-CHECKER-v1.23.apk"
+              rel="noopener"
+              aria-label="Download SHIBA RUG CHECKER APK"
+            >
+              DOWNLOAD THE APPS
+              <span aria-hidden="true">↓</span>
+            </a>
             <button
               v-else-if="!isPwaInstalled"
               type="button"
@@ -2184,7 +2249,12 @@ onUnmounted(() => {
         <TaskCenter :token="walletSession?.token" @open-login="openAccountLogin" />
       </section>
       <section v-else-if="activePage === 'games'" class="market-page games-market-page">
-        <GamesPage :token="walletSession?.token" @open-login="openAccountLogin" />
+        <HolderRewardsPage
+          :token="walletSession?.token"
+          :connected-wallet-address="walletSession?.authType === 'wallet' ? walletSession.address : undefined"
+          :username="walletSession?.username"
+          @open-wallet-login="openWalletLogin"
+        />
       </section>
       <section v-else-if="activePage === 'leaderboard'" class="market-page leaderboard-market-page">
         <RewardsLeaderboardPage :token="walletSession?.token" @open-login="openAccountLogin" />
@@ -2208,8 +2278,8 @@ onUnmounted(() => {
             <small>Movement shown only when the provider supplies that interval.</small>
           </div>
           <div class="discovery-controls">
-            <div class="discovery-tabs" role="tablist" aria-label="Filter new launches">
-              <button type="button" role="tab" :aria-selected="trendingMode === 'all'" :class="{ active: trendingMode === 'all' }" @click="selectTrendingMode('all')">ALL LAUNCHES <span>{{ discoveryBaseCoins.length }}</span></button>
+            <div class="discovery-tabs" role="tablist" aria-label="Filter memecoin launches">
+              <button type="button" role="tab" :aria-selected="trendingMode === 'all'" :class="{ active: trendingMode === 'all' }" @click="selectTrendingMode('all')">MEMECOINS LAUNCHES <span>{{ discoveryBaseCoins.length }}</span></button>
               <button type="button" role="tab" title="Fast movers use 5m ≥2%, 1h ≥5%, 6h ≥10%, or 24h ≥20%; Solana movers are ranked first." :aria-selected="trendingMode === 'fast'" :class="{ active: trendingMode === 'fast' }" @click="selectTrendingMode('fast')">FAST GROWERS <span>{{ fastGrowerTabCount }}</span></button>
               <button type="button" role="tab" :aria-selected="trendingMode === 'clear'" :class="{ active: trendingMode === 'clear' }" @click="selectTrendingMode('clear')">REVIEW CLEAR <span>{{ reviewClearCount }}</span></button>
               <button type="button" role="tab" :aria-selected="trendingMode === 'boosted'" :class="{ active: trendingMode === 'boosted' }" @click="selectTrendingMode('boosted')">BOOSTED COINS <span>{{ boostedCoinCount }}</span></button>
@@ -2307,7 +2377,6 @@ onUnmounted(() => {
     </main>
     <MarketCoinDetail :coin="selectedMarketCoin" @close="selectedMarketCoin = null" @scan="scanTrendingCoin" />
     <CoinMarketDetail :coin="selectedListedCoin" @close="selectedListedCoin = null" />
-      <AssistantChat :scan-context="assistantScanContext" :auth-token="walletSession?.token || ''" />
   </div>
 
   <div
@@ -3409,11 +3478,13 @@ onUnmounted(() => {
   gap: 28px;
   padding: 32px;
   overflow: hidden;
-  border: 1px solid rgba(123, 245, 179, 0.28);
-  border-radius: 14px;
+  border: 1px solid rgba(126, 198, 255, 0.34);
+  border-radius: 20px;
   background:
-    radial-gradient(circle at 85% 45%, rgba(122, 247, 179, 0.12), transparent 34%),
-    linear-gradient(125deg, #0c252b, #102b2b 60%, #10231f);
+    radial-gradient(circle at 78% 45%, rgba(45, 168, 255, 0.20), transparent 34%),
+    radial-gradient(circle at 100% 100%, rgba(124, 247, 177, 0.10), transparent 30%),
+    linear-gradient(125deg, #10273c, #12334a 62%, #102d36);
+  box-shadow: 0 18px 45px rgba(27, 59, 86, 0.12);
 }
 
 .mobile-install-copy {
@@ -3429,7 +3500,7 @@ onUnmounted(() => {
 .mobile-install-copy > p:not(.mobile-install-message) {
   max-width: 560px;
   margin: 12px 0 0;
-  color: rgba(193, 210, 215, 0.82);
+  color: rgba(196, 215, 224, 0.82);
   font-size: 1.05rem;
   line-height: 1.65;
 }

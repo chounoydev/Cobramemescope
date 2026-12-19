@@ -179,6 +179,94 @@ export type WalletTokenHolding = {
   pairUrl: string
 }
 
+export type HolderRewardsConfig = {
+  enabled: boolean
+  chainId: string
+  tokenAddress: string
+  fundingWalletAddress: string
+  minimumTokens: number
+  maximumTokens: number | null
+  weeklyCreatorRewardsUsd: number
+}
+
+export type HolderRewardEstimate = {
+  holderSharePercent: number
+  estimatedRewardUsd: number
+  estimatedRewardTokens: number | null
+  estimatedRewardTokenAmount: string
+  baseEstimatedRewardTokens: number
+  bonusPercent: number
+  bonusRewardTokens: number
+  bonusMultiplier: number
+  weeklyRewardsPoolTokens: number
+  weeklyHolderAllocationTokens: number
+  weeklyRewardsPoolUsd: number
+  weeklyHolderAllocationUsd: number
+  eligibleHolderCount: number
+  bonusEligibleHolderCount: number
+  totalEligibleBalance: string
+  totalWeightedEligibleBalance: string
+  snapshotHolderBalance: string
+  tokenDecimals: number
+  marketCapUsd: number | null
+  baselineMarketCapUsd: number | null
+  marketCapChangePercent: number | null
+  tokenPriceUsd: number | null
+  snapshotUpdatedAt: string
+}
+
+export type HolderRewardClaim = {
+  id: string
+  walletAddress: string
+  chainId: string
+  periodStart: string
+  tokenAddress: string
+  fundingWalletAddress: string
+  tokenBalance: string
+  weeklyCreatorRewardsUsd: number
+  estimatedRewardUsd: number
+  estimatedRewardTokens: string
+  holderSharePercent: number
+  status: 'pending' | 'processing' | 'successful' | 'rejected'
+  transactionSignature: string | null
+  verifiedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type HolderEligibilityResult = Omit<HolderRewardsConfig, 'enabled' | 'fundingWalletAddress'> & {
+  walletAddress: string
+  amount: string
+  holderRewardsPercent: number
+  eligible: boolean
+  estimate: HolderRewardEstimate | null
+  estimateError: string | null
+  checkedAt: string
+}
+
+export type PublicHolderRewardsConfig = HolderRewardsConfig & {
+  configured: boolean
+  holderRewardsPercent: number
+  referenceMarketCapUsd: number
+  baseWeeklyHolderRewardsUsd: number
+  weeklyHolderRewardsUsd: number | null
+  weeklyHolderRewardsTokens: number | null
+  weeklyRewardsPoolTokens: number | null
+  weeklyRewardsPoolUsd: number | null
+  weeklyHolderAllocationTokens: number | null
+  weeklyHolderAllocationUsd: number | null
+  remainingRewardsPoolTokens: number | null
+  actualFundedRewardsTokens: number | null
+  claimableRewardsTokens: number | null
+  marketCapUsd: number | null
+  baselineMarketCapUsd: number | null
+  marketCapChangePercent: number | null
+  marketCapMultiplier: number | null
+  marketCapUpdatedAt: string | null
+  marketCapTrackingError: string | null
+  fundingTrackingError: string | null
+}
+
 export type LandingEvent = {
   id: string
   badge: string
@@ -482,6 +570,7 @@ export type ContractScan = {
   chain: string
   token: { name: string; symbol: string; imageUrl?: string }
   market: {
+    chainId?: string | null
     dex: string
     url: string
     priceUsd: number | null
@@ -751,6 +840,41 @@ export async function saveAdminSiteTheme(token: string, theme: SeasonalTheme): P
     throw new Error('The saved site appearance was not returned.')
   }
   return payload.theme
+}
+
+export async function fetchAdminHolderRewardsConfig(token: string): Promise<{ config: HolderRewardsConfig; chains: { id: string; name: string }[] }> {
+  const payload = await adminRequest<{ config?: HolderRewardsConfig; chains?: { id: string; name: string }[] }>(token, '/api/admin/holder-rewards')
+  if (!payload.config || !Array.isArray(payload.chains)) throw new Error('Holder reward settings were not returned.')
+  return { config: payload.config, chains: payload.chains }
+}
+
+export async function saveAdminHolderRewardsConfig(token: string, config: HolderRewardsConfig): Promise<HolderRewardsConfig> {
+  const payload = await adminRequest<{ config?: HolderRewardsConfig }>(token, '/api/admin/holder-rewards', {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  })
+  if (!payload.config) throw new Error('The saved holder reward settings were not returned.')
+  return payload.config
+}
+
+export async function fetchAdminHolderRewardClaims(token: string): Promise<HolderRewardClaim[]> {
+  const payload = await adminRequest<{ claims?: HolderRewardClaim[] }>(token, '/api/admin/holder-rewards/claims')
+  if (!Array.isArray(payload.claims)) throw new Error('The holder claim queue was not returned.')
+  return payload.claims
+}
+
+export async function updateAdminHolderRewardClaim(
+  token: string,
+  claimId: string,
+  status: 'processing' | 'successful' | 'rejected',
+  transactionSignature = '',
+): Promise<HolderRewardClaim> {
+  const payload = await adminRequest<{ claim?: HolderRewardClaim }>(token, `/api/admin/holder-rewards/claims/${encodeURIComponent(claimId)}/status`, {
+    method: 'PUT',
+    body: JSON.stringify({ status, transactionSignature }),
+  })
+  if (!payload.claim) throw new Error('The updated holder claim was not returned.')
+  return payload.claim
 }
 
 export async function fetchAdminEvents(token: string): Promise<LandingEvent[]> {
@@ -1618,6 +1742,135 @@ export async function fetchWalletHoldings(token: string): Promise<{ holdings: Wa
     unavailableChains: Array.isArray(payload.unavailableChains) ? payload.unavailableChains : [],
     updatedAt: payload.updatedAt || new Date().toISOString(),
   }
+}
+
+export async function fetchHolderRewardsConfig(): Promise<PublicHolderRewardsConfig> {
+  const response = await fetch(`${apiBaseUrl}/api/wallet/holder-rewards`, { cache: 'no-store' })
+  const payload = await readApiResponse<PublicHolderRewardsConfig & { error?: string }>(response, 'Could not load holder reward settings.')
+  if (!response.ok
+    || typeof payload.configured !== 'boolean'
+    || typeof payload.weeklyCreatorRewardsUsd !== 'number'
+    || typeof payload.referenceMarketCapUsd !== 'number'
+    || typeof payload.baseWeeklyHolderRewardsUsd !== 'number'
+    || (payload.weeklyHolderRewardsUsd !== null && typeof payload.weeklyHolderRewardsUsd !== 'number')
+    || (payload.weeklyHolderRewardsTokens !== null && typeof payload.weeklyHolderRewardsTokens !== 'number')
+    || (payload.weeklyRewardsPoolTokens !== null && typeof payload.weeklyRewardsPoolTokens !== 'number')
+    || (payload.weeklyRewardsPoolUsd !== null && typeof payload.weeklyRewardsPoolUsd !== 'number')
+    || (payload.weeklyHolderAllocationTokens !== null && typeof payload.weeklyHolderAllocationTokens !== 'number')
+    || (payload.weeklyHolderAllocationUsd !== null && typeof payload.weeklyHolderAllocationUsd !== 'number')
+    || (payload.remainingRewardsPoolTokens !== null && typeof payload.remainingRewardsPoolTokens !== 'number')
+    || (payload.actualFundedRewardsTokens !== null && typeof payload.actualFundedRewardsTokens !== 'number')
+    || (payload.claimableRewardsTokens !== null && typeof payload.claimableRewardsTokens !== 'number')
+    || typeof payload.holderRewardsPercent !== 'number'
+    || (payload.marketCapUsd !== null && typeof payload.marketCapUsd !== 'number')
+    || (payload.baselineMarketCapUsd !== null && typeof payload.baselineMarketCapUsd !== 'number')
+    || (payload.marketCapChangePercent !== null && typeof payload.marketCapChangePercent !== 'number')
+    || (payload.marketCapMultiplier !== null && typeof payload.marketCapMultiplier !== 'number')
+    || (payload.marketCapUpdatedAt !== null && typeof payload.marketCapUpdatedAt !== 'string')
+    || (payload.marketCapTrackingError !== null && typeof payload.marketCapTrackingError !== 'string')
+    || (payload.fundingTrackingError !== null && typeof payload.fundingTrackingError !== 'string')
+    || typeof payload.fundingWalletAddress !== 'string') {
+    throw new Error(payload.error || 'Could not load holder reward settings.')
+  }
+  return payload
+}
+
+export async function checkHolderRewardsEligibility(walletAddress: string): Promise<HolderEligibilityResult> {
+  const response = await fetch(`${apiBaseUrl}/api/wallet/holder-rewards/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ walletAddress }),
+  })
+  const payload = await readApiResponse<Partial<HolderEligibilityResult> & { error?: string }>(response, 'Could not check this wallet.')
+  if (!response.ok
+    || typeof payload.amount !== 'string'
+    || typeof payload.eligible !== 'boolean'
+    || typeof payload.chainId !== 'string'
+    || typeof payload.tokenAddress !== 'string'
+    || typeof payload.minimumTokens !== 'number'
+    || (payload.maximumTokens !== null && typeof payload.maximumTokens !== 'number')
+    || typeof payload.weeklyCreatorRewardsUsd !== 'number'
+    || typeof payload.holderRewardsPercent !== 'number'
+    || typeof payload.walletAddress !== 'string'
+    || typeof payload.checkedAt !== 'string'
+    || (payload.estimate !== null && (
+      typeof payload.estimate !== 'object'
+      || typeof payload.estimate.holderSharePercent !== 'number'
+      || typeof payload.estimate.estimatedRewardUsd !== 'number'
+      || (payload.estimate.estimatedRewardTokens !== null && typeof payload.estimate.estimatedRewardTokens !== 'number')
+      || typeof payload.estimate.estimatedRewardTokenAmount !== 'string'
+      || typeof payload.estimate.baseEstimatedRewardTokens !== 'number'
+      || typeof payload.estimate.bonusPercent !== 'number'
+      || typeof payload.estimate.bonusRewardTokens !== 'number'
+      || typeof payload.estimate.bonusMultiplier !== 'number'
+      || typeof payload.estimate.weeklyRewardsPoolTokens !== 'number'
+      || typeof payload.estimate.weeklyHolderAllocationTokens !== 'number'
+      || typeof payload.estimate.weeklyRewardsPoolUsd !== 'number'
+      || typeof payload.estimate.weeklyHolderAllocationUsd !== 'number'
+      || typeof payload.estimate.eligibleHolderCount !== 'number'
+      || typeof payload.estimate.bonusEligibleHolderCount !== 'number'
+      || typeof payload.estimate.totalEligibleBalance !== 'string'
+      || typeof payload.estimate.totalWeightedEligibleBalance !== 'string'
+      || typeof payload.estimate.snapshotHolderBalance !== 'string'
+      || typeof payload.estimate.tokenDecimals !== 'number'
+      || (payload.estimate.marketCapUsd !== null && typeof payload.estimate.marketCapUsd !== 'number')
+      || (payload.estimate.baselineMarketCapUsd !== null && typeof payload.estimate.baselineMarketCapUsd !== 'number')
+      || (payload.estimate.marketCapChangePercent !== null && typeof payload.estimate.marketCapChangePercent !== 'number')
+      || (payload.estimate.tokenPriceUsd !== null && typeof payload.estimate.tokenPriceUsd !== 'number')
+      || typeof payload.estimate.snapshotUpdatedAt !== 'string'
+    ))
+    || (payload.estimateError !== null && typeof payload.estimateError !== 'string')) {
+    throw new Error(payload.error || 'The wallet eligibility response was invalid.')
+  }
+  return {
+    walletAddress: payload.walletAddress,
+    chainId: payload.chainId,
+    tokenAddress: payload.tokenAddress,
+    amount: payload.amount,
+    minimumTokens: payload.minimumTokens,
+    maximumTokens: payload.maximumTokens,
+    weeklyCreatorRewardsUsd: payload.weeklyCreatorRewardsUsd,
+    holderRewardsPercent: payload.holderRewardsPercent,
+    eligible: payload.eligible,
+    estimate: payload.estimate,
+    estimateError: payload.estimateError,
+    checkedAt: payload.checkedAt,
+  }
+}
+
+export async function fetchCurrentHolderRewardClaim(token: string): Promise<HolderRewardClaim | null> {
+  const response = await fetch(`${apiBaseUrl}/api/wallet/holder-rewards/claims/current`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  const payload = await readApiResponse<{ claim?: HolderRewardClaim | null; error?: string }>(response, 'Could not load this week’s holder claim.')
+  if (!response.ok || !('claim' in payload)) throw new Error(payload.error || 'Could not load this week’s holder claim.')
+  return payload.claim || null
+}
+
+export async function fetchHolderRewardDistributions(): Promise<HolderRewardClaim[]> {
+  const response = await fetch(`${apiBaseUrl}/api/wallet/holder-rewards/distributions`, { cache: 'no-store' })
+  const payload = await readApiResponse<{ distributions?: HolderRewardClaim[]; error?: string }>(
+    response,
+    'Could not load holder reward distribution history.',
+  )
+  if (!response.ok || !Array.isArray(payload.distributions)) {
+    throw new Error(payload.error || 'Could not load holder reward distribution history.')
+  }
+  return payload.distributions
+}
+
+export async function submitHolderRewardClaim(token: string): Promise<{ claim: HolderRewardClaim; created: boolean }> {
+  const response = await fetch(`${apiBaseUrl}/api/wallet/holder-rewards/claims`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  const payload = await readApiResponse<{ claim?: HolderRewardClaim; created?: boolean; error?: string }>(response, 'Could not submit the holder reward claim.')
+  if (!response.ok || !payload.claim || typeof payload.created !== 'boolean') {
+    throw new Error(payload.error || 'Could not submit the holder reward claim.')
+  }
+  return { claim: payload.claim, created: payload.created }
 }
 
 export async function fetchSolanaBlockhash(): Promise<string> {

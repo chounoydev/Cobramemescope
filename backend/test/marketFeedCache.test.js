@@ -38,3 +38,18 @@ test('drops expired and future cached pairs and enforces the feed limit', () => 
 
   assert.deepEqual(result.map((pair) => pair.address), ['fresh', 'retained'])
 })
+
+test('deduplicates fresh pairs and safely handles malformed cache input', () => {
+  const freshPairs = [
+    { chainId: 'base', address: '0xABC', pairCreatedAt: now - 1_000 },
+    { chainId: 'base', address: '0xabc', pairCreatedAt: now - 500 },
+  ]
+  const cachedPairs = [
+    null,
+    { chainId: 'ethereum', address: '', pairCreatedAt: now - 1_000 },
+    { chainId: 'base', address: '0xABC', pairCreatedAt: now - 2_000 },
+  ]
+
+  assert.deepEqual(mergePartialPairFeed(freshPairs, cachedPairs, now, maxAgeMs, 10).map((pair) => pair.address), ['0xABC'])
+  assert.deepEqual(mergePartialPairFeed(freshPairs, cachedPairs, now, maxAgeMs, 0), [])
+})

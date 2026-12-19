@@ -467,8 +467,18 @@ watch(() => [chartTokenKey(props.coin), selectedInterval.value, chartRefreshKey.
     } catch (requestError) {
       if (!controller.signal.aborted) {
         const message = requestError instanceof Error ? requestError.message : 'Live price update failed.'
-        if (initial) error.value = message
-        else priceUpdateError.value = message
+        const hasLiveFallback = props.coin?.priceUsd !== null
+          && props.coin?.priceUsd !== undefined
+          && Number.isFinite(props.coin.priceUsd)
+          && props.coin.priceUsd > 0
+        if (hasLiveFallback) {
+          error.value = ''
+          priceUpdateError.value = ''
+        } else if (initial) {
+          error.value = message
+        } else {
+          priceUpdateError.value = message
+        }
       }
     } finally {
       refreshInFlight = false
@@ -1383,7 +1393,7 @@ function reviewContract() {
 .chart-toolbar-divider { width: 19px; height: 1px; margin: 2px 0; background: #dce2d7; }
 .chart-canvas-column { min-width: 0; }
 .tv-chart-wrap { position: relative; overflow: hidden; border: 1px solid #272b30; background: #0d0f12; }
-.tv-chart-container { width: 100%; height: 340px; }
+.tv-chart-container { width: 100%; height: 380px; }
 .tv-chart-container.tv-tool-trendline,.tv-chart-container.tv-tool-horizontal { cursor: crosshair; }
 .tv-volume-label { position: absolute; bottom: 45px; left: 10px; z-index: 1; color: #78818a; font: 7px 'DM Mono', monospace; letter-spacing: .45px; pointer-events: none; }
 .tv-chart-empty { position: absolute; top: 50%; left: 50%; z-index: 1; margin: 0; color: #9299a1; font: 11px 'DM Mono', monospace; text-align: center; transform: translate(-50%, -50%); pointer-events: none; }
@@ -1398,7 +1408,8 @@ function reviewContract() {
 :global(.dark-mode) .chart-drawing-toolbar button.active,:global(.dark-mode) .chart-range-controls button.active,:global(.dark-mode) .chart-controls .chart-type-toggle button.active,:global(.dark-mode) .chart-controls .chart-metric-toggle button.active,:global(.dark-mode) .chart-controls .chart-scale-toggle button.active,:global(.dark-mode) .chart-indicator-tools button.active { border-color: #526647; background: #2c3926; color: #c1d9a8; }
 :global(.dark-mode) .chart-controls .chart-fullscreen-button { border-color: #526647; background: #202a1d; color: #c1d9a8; }
 :global(.dark-mode) .chart-range-controls > span,:global(.dark-mode) .chart-tool-hint { color: #8e978a; }
-.price-chart-section:fullscreen { box-sizing: border-box; width: 100vw; height: 100vh; overflow-y: auto; padding: 22px; border: 0; background: #fafbf8; }
+.price-chart-section:fullscreen { box-sizing: border-box; width: 100vw; height: 100vh; overflow-y: auto; padding: 22px; border: 0; background: #080b0f; color-scheme: dark; }
+.price-chart-section:fullscreen::backdrop { background: #080b0f; }
 .price-chart-section:fullscreen .tv-chart-container { height: min(64vh, 680px); }
 .price-chart-section:fullscreen .chart-workspace { grid-template-columns: 38px minmax(0, 1fr); }
 .price-chart-section:fullscreen .chart-drawing-toolbar button { width: 30px; height: 31px; }
@@ -1413,7 +1424,7 @@ function reviewContract() {
   .chart-range-controls button { min-width: 27px; padding-inline: 3px; }
   .price-chart-section:fullscreen { padding: 12px; }
   .price-chart-section:fullscreen .tv-chart-container { height: 58vh; }
-  .tv-chart-container { height: 280px; }
+  .tv-chart-container { height: 320px; }
 }
 @keyframes detail-spin { to { transform: rotate(360deg); } }
 @keyframes market-price-up { 0%,100% { color: inherit; text-shadow: none; } 15%,55%,90% { color: #22a96d; text-shadow: 0 0 12px rgb(34 169 109 / 38%); } 35%,75% { color: inherit; text-shadow: none; } }
@@ -1434,8 +1445,8 @@ function reviewContract() {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 14px;
-  min-height: 39px;
-  padding: 2px 7px 7px;
+  min-height: 52px;
+  padding: 6px 10px 9px;
   border-bottom: 1px solid #252a30;
 }
 .chart-terminal-title {
@@ -1447,14 +1458,14 @@ function reviewContract() {
 .chart-terminal-title strong {
   overflow: hidden;
   color: #d9dfe7;
-  font: 600 12px Manrope, sans-serif;
+  font: 600 14px Manrope, sans-serif;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .chart-terminal-title > span:last-child {
   overflow: hidden;
   color: #89939d;
-  font: 8px 'DM Mono', monospace;
+  font: 9px 'DM Mono', monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1469,7 +1480,7 @@ function reviewContract() {
 .chart-live-dot.delayed { background: #e35d5d; box-shadow: 0 0 8px rgb(227 93 93 / 35%); }
 .chart-terminal-status {
   color: #26a69a;
-  font: 7px 'DM Mono', monospace;
+  font: 8px 'DM Mono', monospace;
   letter-spacing: .3px;
   white-space: nowrap;
 }
@@ -1480,13 +1491,13 @@ function reviewContract() {
   flex-wrap: wrap;
   gap: 3px 13px;
   color: #87919b;
-  font: 8px 'DM Mono', monospace;
+  font: 9px 'DM Mono', monospace;
 }
 .chart-terminal-ohlc b { margin-left: 3px; color: #26a69a; font-weight: 500; }
 .chart-terminal-ohlc .ohlc-positive { color: #26a69a; }
 .chart-terminal-ohlc .ohlc-negative { color: #ef5350; }
 .price-chart-section .chart-controls {
-  min-height: 31px;
+  min-height: 36px;
   margin: 4px 0 0;
   padding: 2px 5px;
   border: 1px solid #252a30;
@@ -1497,6 +1508,8 @@ function reviewContract() {
   border-color: #303740;
   background: #15191f;
   color: #adb6c0;
+  min-height: 29px;
+  font-size: 9px;
 }
 .price-chart-section .chart-controls button:hover:not(:disabled) {
   border-color: #4a6065;
@@ -1674,5 +1687,72 @@ function reviewContract() {
   .chart-terminal-title > span:last-child { display: none; }
   .chart-workspace { grid-template-columns: 30px minmax(0, 1fr); gap: 4px; }
   .chart-drawing-toolbar button { width: 23px; height: 25px; }
+}
+.price-chart-section:fullscreen .chart-terminal-header {
+  min-height: 58px;
+  gap: 7px 16px;
+  padding: 8px 10px 10px;
+}
+.price-chart-section:fullscreen .chart-terminal-title { gap: 10px; }
+.price-chart-section:fullscreen .chart-terminal-title strong {
+  font-size: clamp(15px, 1.4vw, 20px);
+}
+.price-chart-section:fullscreen .chart-terminal-title > span:last-child,
+.price-chart-section:fullscreen .chart-terminal-status {
+  font-size: clamp(10px, 0.9vw, 13px);
+}
+.price-chart-section:fullscreen .chart-terminal-title > span:last-child { display: inline; }
+.price-chart-section:fullscreen .chart-live-dot { width: 11px; height: 11px; }
+.price-chart-section:fullscreen .chart-terminal-ohlc {
+  gap: 5px 16px;
+  font-size: clamp(10px, 0.9vw, 13px);
+}
+.price-chart-section:fullscreen .chart-controls {
+  min-height: 44px;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 6px 8px;
+  font-size: clamp(10px, 0.85vw, 12px);
+}
+.price-chart-section:fullscreen .chart-controls button {
+  min-width: 42px;
+  height: 34px;
+  padding-inline: 9px;
+  font-size: clamp(10px, 0.8vw, 12px);
+}
+.price-chart-section:fullscreen .chart-controls .chart-metric-toggle button,
+.price-chart-section:fullscreen .chart-controls .chart-scale-toggle button,
+.price-chart-section:fullscreen .chart-controls .chart-type-toggle button {
+  height: 30px;
+  font-size: clamp(9px, 0.75vw, 11px);
+}
+.price-chart-section:fullscreen .chart-controls .chart-fullscreen-button {
+  min-width: 78px;
+}
+.price-chart-section:fullscreen .chart-drawing-toolbar button {
+  width: 36px;
+  height: 36px;
+  font-size: 15px;
+}
+.price-chart-section:fullscreen .chart-bottom-bar .chart-range-controls,
+.price-chart-section:fullscreen .chart-bottom-bar .chart-intervals,
+.price-chart-section:fullscreen .chart-indicator-tools {
+  gap: 7px;
+  padding: 8px 10px;
+}
+.price-chart-section:fullscreen .chart-bottom-bar .chart-range-controls > span,
+.price-chart-section:fullscreen .chart-bottom-bar .chart-control-label,
+.price-chart-section:fullscreen .chart-indicator-tools > span {
+  font-size: clamp(9px, 0.75vw, 11px);
+}
+.price-chart-section:fullscreen .chart-bottom-bar .chart-range-controls button,
+.price-chart-section:fullscreen .chart-bottom-bar .chart-intervals button,
+.price-chart-section:fullscreen .chart-indicator-tools button {
+  min-height: 32px;
+  font-size: clamp(9px, 0.75vw, 11px);
+}
+.price-chart-section:fullscreen .chart-history-note,
+.price-chart-section:fullscreen .chart-source {
+  font-size: clamp(10px, 0.8vw, 12px);
 }
 </style>

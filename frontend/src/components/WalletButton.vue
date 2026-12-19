@@ -1234,7 +1234,15 @@ function openConnectDialog() {
   if (address.value && !deletionScheduledAt.value) void loadReferralStats()
 }
 
-function handleOpenLoginRequest() {
+function handleOpenLoginRequest(event: Event) {
+  const requestWallet = (event as CustomEvent<{ wallet?: boolean }>).detail?.wallet === true
+  if (!requestWallet) {
+    openConnectDialog()
+    return
+  }
+  if (address.value && !window.confirm('To connect a different wallet, you will be signed out of the current account. Continue?')) return
+  if (address.value) void disconnectWallet()
+  authView.value = 'wallet'
   openConnectDialog()
 }
 

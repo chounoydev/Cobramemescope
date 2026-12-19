@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { ContractScan, ScanCheck } from '../lib/api'
 import { formatCurrency } from '../lib/currency'
+import ScannerTokenChart from './ScannerTokenChart.vue'
 import TokenLogo from './TokenLogo.vue'
 
 const props = defineProps<{ report: ContractScan }>()
@@ -82,6 +83,13 @@ function shortAddress(value: string) {
       <div><span>24H VOLUME</span><strong>{{ formatUsd(report.market?.volume24h ?? null) }}</strong></div>
       <div><span>BUYS / SELLS</span><strong>{{ report.market?.buys24h ?? '—' }} / {{ report.market?.sells24h ?? '—' }}</strong></div>
     </div>
+
+    <ScannerTokenChart
+      v-if="report.market?.chainId"
+      :chain-id="report.market.chainId"
+      :address="report.address"
+      :live-price="report.market.priceUsd"
+    />
 
     <div class="report-columns">
       <section class="signal-section" aria-labelledby="signal-title">

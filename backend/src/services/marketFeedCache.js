@@ -6,14 +6,22 @@ function pairKey(pair) {
 }
 
 export function mergePartialPairFeed(freshPairs, cachedPairs, now, maxAgeMs, limit) {
-  const seen = new Set(freshPairs.map(pairKey).filter(Boolean))
+  const seen = new Set()
+  const fresh = []
+  for (const pair of Array.isArray(freshPairs) ? freshPairs : []) {
+    const key = pairKey(pair)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    fresh.push(pair)
+  }
   const retained = []
 
-  for (const pair of cachedPairs) {
+  for (const pair of Array.isArray(cachedPairs) ? cachedPairs : []) {
     const key = pairKey(pair)
-    const pairCreatedAt = Number(pair.pairCreatedAt)
+    if (!key || seen.has(key)) continue
+    const pairCreatedAt = Number(pair?.pairCreatedAt)
     const ageMs = now - pairCreatedAt
-    if (!key || seen.has(key) || !Number.isFinite(pairCreatedAt) || ageMs < 0 || ageMs > maxAgeMs) continue
+    if (!Number.isFinite(now) || !Number.isFinite(pairCreatedAt) || !Number.isFinite(maxAgeMs) || ageMs < 0 || ageMs > maxAgeMs) continue
 
     seen.add(key)
     retained.push({
@@ -24,7 +32,8 @@ export function mergePartialPairFeed(freshPairs, cachedPairs, now, maxAgeMs, lim
     })
   }
 
-  return [...freshPairs, ...retained]
-    .slice(0, limit)
+  const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
+  return [...fresh, ...retained]
+    .slice(0, safeLimit)
     .map((pair, index) => ({ ...pair, rank: index + 1 }))
 }

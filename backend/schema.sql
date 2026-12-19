@@ -158,6 +158,56 @@ CREATE TABLE IF NOT EXISTS site_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS holder_reward_claims (
+  id BIGSERIAL PRIMARY KEY,
+  identity_key TEXT NOT NULL,
+  wallet_key TEXT NOT NULL,
+  wallet_address TEXT NOT NULL,
+  chain_id TEXT NOT NULL,
+  reward_period_start DATE NOT NULL,
+  token_address TEXT NOT NULL,
+  funding_wallet_address TEXT NOT NULL DEFAULT '',
+  token_balance TEXT NOT NULL,
+  weekly_creator_rewards_usd NUMERIC(24, 2) NOT NULL,
+  estimated_reward_usd NUMERIC(24, 8) NOT NULL,
+  estimated_reward_tokens TEXT NOT NULL,
+  holder_share_percent NUMERIC(24, 12) NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'processing', 'successful', 'rejected')),
+  transaction_signature TEXT,
+  verified_at TIMESTAMPTZ,
+  reviewed_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (wallet_key, reward_period_start)
+);
+
+CREATE INDEX IF NOT EXISTS holder_reward_claims_status_created_idx
+  ON holder_reward_claims (status, created_at DESC);
+
+ALTER TABLE holder_reward_claims
+  ADD COLUMN IF NOT EXISTS funding_wallet_address TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE holder_reward_claims
+  ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+
+CREATE UNIQUE INDEX IF NOT EXISTS holder_reward_claims_transaction_signature_unique_idx
+  ON holder_reward_claims (transaction_signature)
+  WHERE transaction_signature IS NOT NULL AND verified_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS holder_reward_period_snapshots (
+  reward_period_start DATE NOT NULL,
+  token_address TEXT NOT NULL,
+  token_decimals INTEGER NOT NULL,
+  total_eligible_balance TEXT NOT NULL,
+  total_weighted_eligible_balance TEXT NOT NULL,
+  eligible_holder_count INTEGER NOT NULL,
+  bonus_eligible_holder_count INTEGER NOT NULL,
+  eligible_holders JSONB NOT NULL,
+  snapshot_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (reward_period_start, token_address)
+);
+
 CREATE TABLE IF NOT EXISTS watchlist (
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   coin_id TEXT NOT NULL,

@@ -26,6 +26,17 @@ function marketCoinKey(coin) {
   return chainId && address ? `${chainId}:${address}` : ''
 }
 
+async function getFeedPromotions(warnings) {
+  if (!process.env.DATABASE_URL) return []
+  try {
+    return await getActivePromotions()
+  } catch (error) {
+    console.warn('Market feed could not load paid promotion metadata:', error.message)
+    warnings.push(`Paid promotion metadata is temporarily unavailable: ${error.message}`)
+    return []
+  }
+}
+
 function meetsSolanaQualityRule(coin) {
   if (coin?.chainId !== 'solana') return true
   return typeof coin.qualityScore === 'number' && coin.qualityScore >= 70 && coin.qualityScore <= 99
@@ -122,7 +133,8 @@ router.get('/trending/pairs', trendingLimiter, async (request, response, next) =
 
   try {
     const result = await getNewPairs(limit)
-    const promoted = process.env.DATABASE_URL ? await getActivePromotions() : []
+    const promotionWarnings = []
+    const promoted = await getFeedPromotions(promotionWarnings)
     const promotedKeys = new Set(promoted.map((token) =>
       marketCoinKey({ chainId: 'solana', address: token.address })))
     const coins = result.coins
@@ -136,7 +148,7 @@ router.get('/trending/pairs', trendingLimiter, async (request, response, next) =
       windowDays: 30,
       refreshSeconds: 30,
       stale: result.stale,
-      warnings: result.warnings,
+      warnings: [...result.warnings, ...promotionWarnings],
     })
   } catch (error) {
     next(error)
@@ -197,7 +209,8 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       ? [`Recent-pair discovery is temporarily unavailable: ${recentPairsResult.error instanceof Error ? recentPairsResult.error.message : 'provider error'}`]
       : []
     const databaseAvailable = Boolean(process.env.DATABASE_URL)
-    const promoted = databaseAvailable ? await getActivePromotions() : []
+    const feedWarnings = []
+    const promoted = await getFeedPromotions(feedWarnings)
     const organicByKey = new Map([...recentPairs.coins, ...result.coins].map((coin) => [marketCoinKey(coin), coin]))
     const promotedMarketWarnings = []
     const promotedCoins = await Promise.all(promoted.map(async (token, index) => {
@@ -224,10 +237,16 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       return mapPromotedToken(token, index + 1, existingCoin)
     }))
     const promotedKeys = new Set(promotedCoins.map(marketCoinKey))
-    const communityTokens = databaseAvailable
-      ? (await listCommunityTrackedTokens())
-        .filter((token) => !promotedKeys.has(marketCoinKey({ chainId: 'solana', address: token.address })))
-      : []
+    let communityTokens = []
+    if (databaseAvailable) {
+      try {
+        communityTokens = (await listCommunityTrackedTokens())
+          .filter((token) => !promotedKeys.has(marketCoinKey({ chainId: 'solana', address: token.address })))
+      } catch (error) {
+        console.warn('Market feed could not load community-tracked tokens:', error.message)
+        feedWarnings.push(`Community-tracked listings are temporarily unavailable: ${error.message}`)
+      }
+    }
     const communityCoins = communityTokens.map((token) => ({
       rank: 0,
       address: token.address,
@@ -302,6 +321,7 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
         ...result.warnings,
         ...recentPairs.warnings,
         ...recentPairsWarnings,
+        ...feedWarnings,
         ...promotedMarketWarnings,
         ...(!databaseAvailable
           ? ['Promoted and community-tracked listings are unavailable while the database is disabled.']

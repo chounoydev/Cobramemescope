@@ -11,6 +11,14 @@ import { saveSeasonalTheme, seasonalThemes } from '../services/siteTheme.js'
 import { awardCobraPoints, COBRA_POINTS_SUPPLY, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
 import { listCobraGameConfigs } from '../services/cobraGames.js'
 import { approvePaidPromotion, getPaidPromotionsAwaitingApproval } from '../services/promotions.js'
+import {
+  getHolderRewardsConfig,
+  holderRewardChains,
+  listHolderRewardClaims,
+  normalizeHolderRewardsConfig,
+  saveHolderRewardsConfig,
+  updateHolderRewardClaimStatus,
+} from '../services/holderRewards.js'
 
 const router = Router()
 const dashboardLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
@@ -124,6 +132,65 @@ router.put('/games/:gameId', requireOwnerWalletAuth, async (request, response, n
     response.set('Cache-Control', 'private, no-store')
     response.json({ game })
   } catch (error) { next(error) }
+})
+
+router.get('/holder-rewards', requireOwnerWalletAuth, async (_request, response, next) => {
+  try {
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ config: await getHolderRewardsConfig(), chains: holderRewardChains })
+  } catch (error) { next(error) }
+})
+
+router.put('/holder-rewards', requireOwnerWalletAuth, async (request, response, next) => {
+  let config
+  try {
+    config = normalizeHolderRewardsConfig(request.body)
+  } catch (error) {
+    return response.status(400).json({ error: error.message })
+  }
+  try {
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ config: await saveHolderRewardsConfig(config), chains: holderRewardChains })
+  } catch (error) { next(error) }
+})
+
+router.get('/holder-rewards/claims', requireOwnerWalletAuth, async (_request, response, next) => {
+  try {
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ claims: await listHolderRewardClaims() })
+  } catch (error) { next(error) }
+})
+
+router.put('/holder-rewards/claims/:claimId/status', requireOwnerWalletAuth, async (request, response, next) => {
+  const claimId = Number(request.params.claimId)
+  const status = String(request.body?.status || '')
+  const transactionSignature = String(request.body?.transactionSignature || '').trim()
+  if (!Number.isSafeInteger(claimId) || claimId < 1) {
+    return response.status(400).json({ error: 'The holder claim ID is invalid.' })
+  }
+  if (!['processing', 'successful', 'rejected'].includes(status)) {
+    return response.status(400).json({ error: 'Choose processing, successful, or rejected.' })
+  }
+  if (transactionSignature.length > 128) {
+    return response.status(400).json({ error: 'The transaction signature is too long.' })
+  }
+  try {
+    const claim = await updateHolderRewardClaimStatus(claimId, status, transactionSignature, request.user.id)
+    if (!claim) return response.status(404).json({ error: 'Holder claim not found.' })
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ claim })
+  } catch (error) {
+    if (error.message.includes('cannot be moved') || error.message.includes('changed while')) {
+      return response.status(409).json({ error: error.message })
+    }
+    if (error.code === 'HOLDER_REWARD_TRANSFER_UNVERIFIED' || error.message.includes('transaction signature')) {
+      return response.status(400).json({ error: error.message })
+    }
+    if (error.code === '23505' && error.constraint === 'holder_reward_claims_transaction_signature_unique_idx') {
+      return response.status(409).json({ error: 'This transaction has already been recorded for another holder claim.' })
+    }
+    next(error)
+  }
 })
 
 router.get('/rewards/awards', requireOwnerWalletAuth, async (_request, response, next) => {

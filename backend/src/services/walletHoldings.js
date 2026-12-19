@@ -1,7 +1,17 @@
+import bs58 from 'bs58'
+
 const goldRushUrl = 'https://api.covalenthq.com/v1'
 const dexScreenerUrl = 'https://api.dexscreener.com/tokens/v1'
+const solanaRpcUrl = process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com'
 const balanceCacheTtlMs = 60_000
+const eligibleHolderCacheTtlMs = 5 * 60_000
 const maximumTokensPerChain = 300
+const minimumHolderRewardsTokens = 3_000_000
+const bonusHolderRewardsTokens = 5_000_000
+const solanaTokenProgramIds = [
+  'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+  'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+]
 const goldRushChains = {
   solana: [{ id: 'solana', name: 'solana-mainnet' }],
   evm: [
@@ -14,9 +24,15 @@ const goldRushChains = {
     { id: 'optimism', name: 'optimism-mainnet' },
   ],
 }
+const goldRushChainById = new Map([
+  ...goldRushChains.solana,
+  ...goldRushChains.evm,
+].map((chain) => [chain.id, chain]))
 
 const balanceCache = new Map()
 const pendingRequests = new Map()
+const eligibleHolderCache = new Map()
+const pendingEligibleHolderRequests = new Map()
 
 function addressKey(chainId, address) {
   return chainId === 'solana' ? address : address.toLowerCase()
@@ -36,15 +52,8 @@ async function getJson(url, headers = {}) {
 }
 
 async function fetchBalances(walletAddress, chain) {
-  const url = new URL(`${goldRushUrl}/${chain.name}/address/${encodeURIComponent(walletAddress)}/balances_v2/`)
-  url.search = new URLSearchParams({ 'quote-currency': 'USD', 'no-spam': 'true' }).toString()
-  const payload = await getJson(url, {
-    accept: 'application/json',
-    Authorization: `Bearer ${process.env.GOLDRUSH_API_KEY}`,
-  })
-  if (!Array.isArray(payload?.data?.items)) throw new Error('Wallet balance provider returned an invalid response.')
-
-  return payload.data.items
+  const payload = await fetchBalanceItems(walletAddress, chain, true)
+  return payload
     .filter((item) => item && item.type === 'cryptocurrency' && item.is_native_token !== true && item.is_spam !== true)
     .map((item) => ({
       chainId: chain.id,
@@ -56,6 +65,189 @@ async function fetchBalances(walletAddress, chain) {
     }))
     .filter((item) => item.address && item.amount > 0)
     .slice(0, maximumTokensPerChain)
+}
+
+async function fetchBalanceItems(walletAddress, chain, excludeSpam) {
+  const url = new URL(`${goldRushUrl}/${chain.name}/address/${encodeURIComponent(walletAddress)}/balances_v2/`)
+  url.search = new URLSearchParams({
+    'quote-currency': 'USD',
+    ...(excludeSpam ? { 'no-spam': 'true' } : {}),
+  }).toString()
+  const payload = await getJson(url, {
+    accept: 'application/json',
+    Authorization: `Bearer ${process.env.GOLDRUSH_API_KEY}`,
+  })
+  if (!Array.isArray(payload?.data?.items)) throw new Error('Wallet balance provider returned an invalid response.')
+  return payload.data.items
+}
+
+export function formatRawTokenAmount(balance, decimals) {
+  if (typeof balance !== 'string' || !/^\d+$/.test(balance)) {
+    throw new Error('Wallet balance provider returned an invalid token balance.')
+  }
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 37) {
+    throw new Error('Wallet balance provider returned invalid token decimals.')
+  }
+  const raw = BigInt(balance).toString()
+  if (decimals === 0) return raw
+  const padded = raw.padStart(decimals + 1, '0')
+  const whole = padded.slice(0, -decimals)
+  const fractional = padded.slice(-decimals).replace(/0+$/, '')
+  return fractional ? `${whole}.${fractional}` : whole
+}
+
+async function getSolanaTokenAmount(walletAddress, tokenAddress) {
+  const response = await fetch(solanaRpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getTokenAccountsByOwner',
+      params: [walletAddress, { mint: tokenAddress }, { encoding: 'jsonParsed' }],
+    }),
+    signal: AbortSignal.timeout(12_000),
+  })
+  if (!response.ok) throw new Error(`Solana RPC returned HTTP ${response.status}.`)
+  const payload = await response.json()
+  if (payload?.error || !Array.isArray(payload?.result?.value)) {
+    throw new Error('Solana RPC returned an invalid token balance response.')
+  }
+  let totalBalance = 0n
+  let tokenDecimals = null
+  for (const account of payload.result.value) {
+    const tokenAmount = account?.account?.data?.parsed?.info?.tokenAmount
+    if (!tokenAmount || typeof tokenAmount.amount !== 'string' || !/^\d+$/.test(tokenAmount.amount)) {
+      throw new Error('Solana RPC returned an invalid token account balance.')
+    }
+    if (!Number.isInteger(tokenAmount.decimals) || tokenAmount.decimals < 0 || tokenAmount.decimals > 36) {
+      throw new Error('Solana RPC returned invalid token decimals.')
+    }
+    if (tokenDecimals !== null && tokenDecimals !== tokenAmount.decimals) {
+      throw new Error('Solana RPC returned inconsistent token decimals.')
+    }
+    tokenDecimals = tokenAmount.decimals
+    totalBalance += BigInt(tokenAmount.amount)
+  }
+  return tokenDecimals === null ? '0' : formatRawTokenAmount(totalBalance.toString(), tokenDecimals)
+}
+
+export async function getWalletTokenAmount(walletAddress, chainId, tokenAddress) {
+  if (chainId === 'solana') return getSolanaTokenAmount(walletAddress, tokenAddress)
+  if (!process.env.GOLDRUSH_API_KEY) {
+    const error = new Error('Wallet token checks are not configured. Set GOLDRUSH_API_KEY in the backend environment.')
+    error.code = 'GOLDRUSH_NOT_CONFIGURED'
+    throw error
+  }
+  const chain = goldRushChainById.get(chainId)
+  if (!chain) throw new Error('This token network is not supported for wallet checks.')
+  const items = await fetchBalanceItems(walletAddress, chain, false)
+  const token = items.find((item) => item
+    && item.type === 'cryptocurrency'
+    && item.is_native_token !== true
+    && (chainId === 'solana'
+      ? String(item.contract_address || '') === tokenAddress
+      : String(item.contract_address || '').toLowerCase() === tokenAddress.toLowerCase()))
+  if (!token) return '0'
+  const rawBalance = token.balance === null || token.balance === undefined ? '' : String(token.balance)
+  return formatRawTokenAmount(rawBalance, Number(token.contract_decimals))
+}
+
+async function getSolanaRpcResult(method, params) {
+  const response = await fetch(solanaRpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: AbortSignal.timeout(45_000),
+  })
+  if (!response.ok) throw new Error(`Solana holder indexer returned HTTP ${response.status}.`)
+  const payload = await response.json()
+  if (payload?.error || payload?.result === undefined) {
+    throw new Error(`Solana holder indexer could not complete ${method}.`)
+  }
+  return payload.result
+}
+
+async function loadSolanaEligibleHolderTotals(tokenAddress) {
+  const [supplyResult, ...programResults] = await Promise.all([
+    getSolanaRpcResult('getTokenSupply', [tokenAddress]),
+    ...solanaTokenProgramIds.map((programId) => getSolanaRpcResult('getProgramAccounts', [
+      programId,
+      {
+        encoding: 'base64',
+        filters: [{ memcmp: { offset: 0, bytes: tokenAddress } }],
+        dataSlice: { offset: 32, length: 40 },
+      },
+    ])),
+  ])
+  const decimals = supplyResult?.value?.decimals
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
+    throw new Error('Solana holder indexer returned invalid token decimals.')
+  }
+
+  const accountBalancesByOwner = new Map()
+  for (const programAccounts of programResults) {
+    if (!Array.isArray(programAccounts)) throw new Error('Solana holder indexer returned an invalid account list.')
+    for (const programAccount of programAccounts) {
+      const encodedData = programAccount?.account?.data
+      if (!Array.isArray(encodedData) || encodedData[1] !== 'base64') {
+        throw new Error('Solana holder indexer returned an invalid token account.')
+      }
+      const data = Buffer.from(encodedData[0], 'base64')
+      if (data.length !== 40) throw new Error('Solana holder indexer returned truncated token account data.')
+      const owner = data.subarray(0, 32).toString('hex')
+      const rawAmount = data.readBigUInt64LE(32)
+      accountBalancesByOwner.set(owner, (accountBalancesByOwner.get(owner) || 0n) + rawAmount)
+    }
+  }
+
+  const minimumRawBalance = BigInt(minimumHolderRewardsTokens) * (10n ** BigInt(decimals))
+  const bonusRawBalance = BigInt(bonusHolderRewardsTokens) * (10n ** BigInt(decimals))
+  let totalEligibleRawBalance = 0n
+  let totalWeightedEligibleRawBalance = 0n
+  let eligibleHolderCount = 0
+  let bonusEligibleHolderCount = 0
+  const eligibleHolders = []
+  for (const [owner, rawBalance] of accountBalancesByOwner) {
+    if (rawBalance < minimumRawBalance) continue
+    totalEligibleRawBalance += rawBalance
+    eligibleHolderCount += 1
+    eligibleHolders.push({
+      walletAddress: bs58.encode(Buffer.from(owner, 'hex')),
+      balance: formatRawTokenAmount(rawBalance.toString(), decimals),
+    })
+    if (rawBalance >= bonusRawBalance) {
+      totalWeightedEligibleRawBalance += rawBalance * 11n
+      bonusEligibleHolderCount += 1
+    } else {
+      totalWeightedEligibleRawBalance += rawBalance * 10n
+    }
+  }
+  return {
+    totalEligibleBalance: formatRawTokenAmount(totalEligibleRawBalance.toString(), decimals),
+    totalWeightedEligibleBalance: formatRawTokenAmount(totalWeightedEligibleRawBalance.toString(), decimals + 1),
+    eligibleHolderCount,
+    bonusEligibleHolderCount,
+    eligibleHolders,
+    decimals,
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+export async function getSolanaEligibleHolderTotals(tokenAddress) {
+  const key = `solana:${tokenAddress}`
+  const cached = eligibleHolderCache.get(key)
+  if (cached && Date.now() - cached.cachedAt < eligibleHolderCacheTtlMs) return cached.data
+  if (pendingEligibleHolderRequests.has(key)) return pendingEligibleHolderRequests.get(key)
+
+  const request = loadSolanaEligibleHolderTotals(tokenAddress)
+    .then((data) => {
+      eligibleHolderCache.set(key, { data, cachedAt: Date.now() })
+      return data
+    })
+    .finally(() => pendingEligibleHolderRequests.delete(key))
+  pendingEligibleHolderRequests.set(key, request)
+  return request
 }
 
 async function fetchDexPairs(chainId, tokens) {
@@ -71,6 +263,27 @@ async function fetchDexPairs(chainId, tokens) {
     throw new Error(`Market lookup failed for ${chainId}.`)
   }
   return pairs
+}
+
+export async function getTokenMarketMetrics(chainId, tokenAddress) {
+  const pairs = await fetchDexPairs(chainId, [{ address: tokenAddress }])
+  const matchingPairs = pairs.filter((pair) => (
+    pair.chainId === chainId
+    && [pair.baseToken?.address, pair.quoteToken?.address]
+      .some((address) => address && addressKey(chainId, address) === addressKey(chainId, tokenAddress))
+  ))
+  matchingPairs.sort((left, right) => (Number(right.liquidity?.usd) || 0) - (Number(left.liquidity?.usd) || 0))
+  const pair = matchingPairs.find((candidate) => {
+    const price = Number(candidate.priceUsd)
+    return Number.isFinite(price) && price > 0
+  })
+  if (!pair) return { priceUsd: null, marketCapUsd: null }
+  const priceUsd = Number(pair.priceUsd)
+  const marketCap = Number(pair.marketCap)
+  return {
+    priceUsd,
+    marketCapUsd: Number.isFinite(marketCap) && marketCap > 0 ? marketCap : null,
+  }
 }
 
 async function loadWalletHoldings(walletAddress, walletType) {
