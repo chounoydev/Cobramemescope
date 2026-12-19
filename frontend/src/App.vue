@@ -1590,12 +1590,12 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.22.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.22.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.23.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.23.apk'
+  link.rel = 'noopener'
   document.body.appendChild(link)
   link.click()
   link.remove()
-  installMessage.value = 'APK download started. Install and open the app, then sign in there to claim the reward.'
 }
 
 onMounted(() => {
