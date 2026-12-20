@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { getLandingEventImage, listLandingEvents } from '../services/landingContent.js'
+import { getLandingEventImage, listLandingEvents, listLandingPartnerships } from '../services/landingContent.js'
 import { getSeasonalTheme } from '../services/siteTheme.js'
 
 const router = Router()
@@ -8,6 +8,15 @@ router.get('/events', async (_request, response, next) => {
   try {
     response.set('Cache-Control', 'public, max-age=30')
     response.json({ events: await listLandingEvents() })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.get('/partnerships', async (_request, response, next) => {
+  try {
+    response.set('Cache-Control', 'no-store')
+    response.json({ partnerships: await listLandingPartnerships() })
   } catch (error) {
     next(error)
   }

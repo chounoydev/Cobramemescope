@@ -21,7 +21,17 @@ export function mergePartialPairFeed(freshPairs, cachedPairs, now, maxAgeMs, lim
     if (!key || seen.has(key)) continue
     const pairCreatedAt = Number(pair?.pairCreatedAt)
     const ageMs = now - pairCreatedAt
-    if (!Number.isFinite(now) || !Number.isFinite(pairCreatedAt) || !Number.isFinite(maxAgeMs) || ageMs < 0 || ageMs > maxAgeMs) continue
+    const quality = Number(pair?.qualityScore)
+    const marketCap = Number(pair?.marketCapUsd)
+    const riskLevel = String(pair?.risk?.level || '').toLowerCase()
+    if (riskLevel === 'danger' || riskLevel === 'critical') continue
+    if (Number.isFinite(marketCap) && marketCap > 0 && marketCap < 20_000) continue
+    if (Number.isFinite(quality) && quality < 50
+      && Number.isFinite(marketCap) && marketCap > 0 && marketCap < 50_000) continue
+    const strongPair = (Number.isFinite(quality) && quality >= 50)
+      || (Number.isFinite(marketCap) && marketCap >= 50_000)
+    if (!Number.isFinite(now) || !Number.isFinite(pairCreatedAt) || !Number.isFinite(maxAgeMs) || ageMs < 0) continue
+    if (!strongPair && ageMs > maxAgeMs) continue
 
     seen.add(key)
     retained.push({

@@ -62,7 +62,9 @@ const minimumSolanaVolume24hUsd = 25
 const dumpThreshold24h = -20
 const cacheTtlMs = 30_000
 const staleCacheTtlMs = 10 * 60_000
+const pairRefreshTtlMs = 60_000
 const geckoDiscoveryCacheTtlMs = 5 * 60_000
+const geckoPoolPageCacheTtlMs = 60_000
 const geckoNewPoolCacheTtlMs = 60_000
 const geckoNewPoolFailureCacheTtlMs = 120_000
 const chartCacheTtlMs = 60_000
@@ -187,6 +189,24 @@ function qualityScore(liquidity, volume, change, buys, sells, ageHours) {
       'Holder distribution is not included in this market-feed score.',
     ],
   }
+}
+
+export function shouldRetainMemecoin(coin) {
+  const minimumRemovalMarketCapUsd = 20_000
+  const lowQualityMarketCapFloorUsd = 50_000
+  const minimumQualityScore = 50
+  const marketCapUsd = Number(coin?.marketCapUsd)
+  const qualityScore = Number(coin?.qualityScore)
+  const riskLevel = String(coin?.risk?.level || '').toLowerCase()
+
+  if (riskLevel === 'danger' || riskLevel === 'critical') return false
+  if (Number.isFinite(marketCapUsd) && marketCapUsd > 0 && marketCapUsd < minimumRemovalMarketCapUsd) return false
+  if (Number.isFinite(qualityScore)
+    && qualityScore < minimumQualityScore
+    && Number.isFinite(marketCapUsd)
+    && marketCapUsd > 0
+    && marketCapUsd < lowQualityMarketCapFloorUsd) return false
+  return true
 }
 
 function growthLabel(change, buys, sells, ageHours, change5m, change1h, change6h) {
@@ -429,7 +449,7 @@ async function fetchGeckoPoolPage(network, page) {
       const oldestKey = geckoPoolPageCache.keys().next().value
       if (oldestKey) geckoPoolPageCache.delete(oldestKey)
     }
-    geckoPoolPageCache.set(key, { data, expiresAt: Date.now() + geckoDiscoveryCacheTtlMs })
+    geckoPoolPageCache.set(key, { data, expiresAt: Date.now() + geckoPoolPageCacheTtlMs })
     return data
   }).finally(() => {
     if (geckoPoolPagePending.get(key) === request) geckoPoolPagePending.delete(key)
@@ -1001,8 +1021,7 @@ async function updateNewPairs(limit) {
     if (!existing || candidate.pairCreatedAt > existing.pairCreatedAt) candidatesByToken.set(key, candidate)
   }
   const reviewedCoins = await reviewCandidates([...candidatesByToken.values()], maxNewPairCoins, true)
-  const qualityQualifiedCoins = reviewedCoins.filter((coin) => coin.chainId !== 'solana'
-    || (coin.qualityScore !== null && coin.qualityScore >= 70 && coin.qualityScore <= 99))
+  const qualityQualifiedCoins = reviewedCoins.filter(shouldRetainMemecoin)
   const groupedCoins = new Map()
   for (const coin of qualityQualifiedCoins) {
     if (!groupedCoins.has(coin.chainId)) groupedCoins.set(coin.chainId, [])
@@ -1580,7 +1599,8 @@ async function getTrendingFeed(limit, includeAllPairs) {
   const cached = includeAllPairs ? cachedNewPairs : cachedCoins
   const updatedAt = includeAllPairs ? cachedNewPairsAt : cachedAt
   const pending = includeAllPairs ? pendingNewPairsUpdate : pendingUpdate
-  if (cached && Date.now() - updatedAt < cacheTtlMs) {
+  const feedCacheTtlMs = includeAllPairs ? pairRefreshTtlMs : cacheTtlMs
+  if (cached && Date.now() - updatedAt < feedCacheTtlMs) {
     return {
       coins: cached.slice(0, safeLimit),
       updatedAt: new Date(updatedAt).toISOString(),

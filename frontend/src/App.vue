@@ -21,7 +21,7 @@ import RewardsLeaderboardPage from './components/RewardsLeaderboardPage.vue'
 import PromoteToken from './components/PromoteToken.vue'
 import TrendingTable from './components/TrendingTable.vue'
 import WalletButton from './components/WalletButton.vue'
-import { claimAppDownloadReward, fetchAdminAccess, fetchAppDownloadRewardStatus, fetchContractScan, fetchDonorDashboard, fetchLandingEvents, fetchMarket, fetchNewPairs, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type LandingEvent, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
+import { claimAppDownloadReward, fetchAdminAccess, fetchAppDownloadRewardStatus, fetchContractScan, fetchCurrentHolderRewardClaim, fetchDonorDashboard, fetchLandingEvents, fetchLandingPartnerships, fetchMarket, fetchNewPairs, fetchSiteTheme, fetchTrackedMarketUpdates, fetchTrendingMemecoins, recordSiteActivity, sampleCoins, type Coin, type ContractScan, type DonorDashboard, type HolderRewardClaim, type LandingEvent, type LandingPartnership, type SeasonalTheme, type TrendingMemecoin } from './lib/api'
 import { formatCurrency } from './lib/currency'
 
 type AppPage = 'landing' | 'scanner' | 'markets' | 'watchlist' | 'tasks' | 'games' | 'leaderboard' | 'promote'
@@ -98,6 +98,16 @@ type DonationNotification = {
   createdAt: string
   read: boolean
 }
+type HolderRewardNotification = {
+  id: string
+  status: HolderRewardClaim['status']
+  walletAddress: string
+  chainId: string
+  estimatedRewardTokens: string
+  createdAt: string
+  updatedAt: string
+  read: boolean
+}
 type FavoritePriceMonitor = {
   watchStartedAt: string
   watchStartPrice: number | null
@@ -144,6 +154,8 @@ const landingSlides = ref<LandingEvent[]>([
     displayOrder: 2,
   },
 ])
+const landingPartnerships = ref<LandingPartnership[]>([])
+const landingPartnershipError = ref('')
 
 const ownerWalletAddress = 'J4SBuzguguPJh6uU6SiVPX4qfsUDoDbRcEPXa6R8Jbob'
 const seasonalThemeStorageKey = 'memescope-site-seasonal-theme'
@@ -206,13 +218,17 @@ let halloweenMessageTimer: number | undefined
 let siteThemeLoadErrorLogged = false
 const trendingFeedCacheStorageKey = 'memescope-trending-feed-cache-v1'
 const newPairsFeedCacheStorageKey = 'memescope-new-pairs-feed-cache-v1'
+const pumpUpSnapshotStorageKey = 'memescope-pump-up-daily-snapshot-v1'
+const pumpUpRefreshIntervalMs = 24 * 60 * 60 * 1000
 const trendingFeedCacheMaxAgeMs = 6 * 60 * 60 * 1000
 const trendingWatchlistStorageKey = 'memescope-trending-watchlist'
 const explicitTrendingWatchlistMigrationKey = 'memescope-explicit-trending-watchlist-v1'
 const watchlistAlertsStorageKey = 'memescope-watchlist-alerts'
 const donationNotificationsStorageKey = 'memescope-donation-notifications'
+const holderRewardNotificationsStorageKey = 'memescope-holder-reward-notifications-v1'
 const notificationSoundStorageKey = 'memescope-notification-sound'
 const favoritePriceMonitorsStorageKey = 'memescope-favorite-price-monitors'
+const marketDataRefreshIntervalMs = 60_000
 
 function isTrendingMemecoin(value: unknown): value is TrendingMemecoin {
   if (!value || typeof value !== 'object') return false
@@ -310,6 +326,38 @@ function cacheNewPairsFeed(coins: TrendingMemecoin[], updatedAt: string) {
   }
 }
 
+type PumpUpSnapshot = {
+  updatedAt: string
+  coins: TrendingMemecoin[]
+  dismissed: boolean
+}
+
+function readPumpUpSnapshot(): PumpUpSnapshot | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(pumpUpSnapshotStorageKey) || 'null') as {
+      updatedAt?: unknown
+      coins?: unknown
+      dismissed?: unknown
+    } | null
+    if (!saved || typeof saved.updatedAt !== 'string' || !Array.isArray(saved.coins)) return null
+    const updatedAt = new Date(saved.updatedAt)
+    if (!Number.isFinite(updatedAt.getTime())) return null
+    const coins = saved.coins.filter(isTrendingMemecoin).map(normalizeTrackedListing).slice(0, 10)
+    return { updatedAt: updatedAt.toISOString(), coins, dismissed: saved.dismissed === true }
+  } catch (error) {
+    console.warn('Could not read the daily pump-up snapshot:', error)
+    return null
+  }
+}
+
+function savePumpUpSnapshot(snapshot: PumpUpSnapshot) {
+  try {
+    localStorage.setItem(pumpUpSnapshotStorageKey, JSON.stringify(snapshot))
+  } catch (error) {
+    console.warn('Could not save the daily pump-up snapshot:', error)
+  }
+}
+
 if (localStorage.getItem(explicitTrendingWatchlistMigrationKey) !== 'done') {
   localStorage.removeItem(trendingWatchlistStorageKey)
   localStorage.setItem(explicitTrendingWatchlistMigrationKey, 'done')
@@ -371,6 +419,26 @@ function readDonationNotifications(): DonationNotification[] {
       .filter((notification) => notification && notification.chain && notification.symbol && (
         notification.status === 'failed' ? Boolean(notification.message) : Boolean(notification.signature && notification.explorerUrl?.startsWith('https://'))
       ))
+  } catch {
+    return []
+  }
+}
+
+function readHolderRewardNotifications(): HolderRewardNotification[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(holderRewardNotificationsStorageKey) || '[]') as HolderRewardNotification[]
+    const statuses = new Set<HolderRewardClaim['status']>(['pending', 'processing', 'successful', 'rejected'])
+    return Array.isArray(saved)
+      ? saved.filter((notification) => notification
+        && typeof notification.id === 'string'
+        && statuses.has(notification.status)
+        && typeof notification.walletAddress === 'string'
+        && typeof notification.chainId === 'string'
+        && typeof notification.estimatedRewardTokens === 'string'
+        && typeof notification.createdAt === 'string'
+        && typeof notification.updatedAt === 'string'
+        && typeof notification.read === 'boolean')
+      : []
   } catch {
     return []
   }
@@ -452,6 +520,8 @@ const scanLoading = ref(false)
 const scanError = ref('')
 const cachedTrendingFeed = readCachedTrendingFeed()
 const cachedNewPairsFeed = readCachedNewPairsFeed()
+const initialPumpUpSnapshot = readPumpUpSnapshot()
+const pumpUpSnapshot = ref<PumpUpSnapshot | null>(initialPumpUpSnapshot)
 const trendingCoins = ref<TrendingMemecoin[]>(cachedTrendingFeed?.coins ?? [])
 const newPairCoins = ref<TrendingMemecoin[]>(cachedNewPairsFeed?.coins ?? [])
 const liquidityChanges = ref<Record<string, { amount: number; percent: number } | null>>({})
@@ -460,12 +530,10 @@ const selectedMarketCoin = ref<TrendingMemecoin | null>(null)
 const selectedListedCoin = ref<Coin | null>(null)
 const trendingLoading = ref(false)
 const trendingError = ref('')
-const trendingWarning = ref('')
 const trendingLoaded = ref(cachedTrendingFeed !== null)
 const trendingUpdatedAt = ref(cachedTrendingFeed?.updatedAt ?? new Date())
 const newPairsLoading = ref(false)
 const newPairsError = ref('')
-const newPairsWarning = ref('')
 const newPairsQualityOnly = ref(false)
 const newPairsLoaded = ref(cachedNewPairsFeed !== null)
 const newPairsUpdatedAt = ref<Date | null>(cachedNewPairsFeed?.updatedAt ?? null)
@@ -488,9 +556,12 @@ const appliedMarketFilters = ref<MarketFilterValues>({ ...marketFilterDraft.valu
 const notificationsOpen = ref(false)
 const watchlistAlerts = ref<WatchlistPriceAlert[]>(readWatchlistAlerts())
 const donationNotifications = ref<DonationNotification[]>(readDonationNotifications())
+const holderRewardNotifications = ref<HolderRewardNotification[]>(readHolderRewardNotifications())
 const notificationSoundEnabled = ref(localStorage.getItem(notificationSoundStorageKey) !== 'false')
 const favoritePriceMonitors = ref<Record<string, FavoritePriceMonitor>>(readFavoritePriceMonitors())
 const notificationNow = ref(Date.now())
+const pumpUpPanelDismissed = computed(() => pumpUpSnapshot.value?.dismissed ?? false)
+const pumpUpPanelVisible = computed(() => pumpUpSnapshot.value !== null && !pumpUpPanelDismissed.value)
 let savedMarketsRefreshInProgress = false
 const savedTrendingCoins = ref<TrendingMemecoin[]>(readTrendingWatchlist())
 const walletSession = ref<WalletSession>(null)
@@ -586,7 +657,6 @@ const allLaunchCoins = computed(() => {
 const marketFeedCoins = computed(() => trendingMode.value === 'new' ? newPairListingCoins.value : allLaunchCoins.value)
 const marketFeedLoading = computed(() => trendingMode.value === 'new' ? newPairsLoading.value : trendingLoading.value)
 const marketFeedError = computed(() => trendingMode.value === 'new' ? newPairsError.value : trendingError.value)
-const marketFeedWarning = computed(() => trendingMode.value === 'new' ? newPairsWarning.value : trendingWarning.value)
 const marketFeedUpdatedAt = computed(() => trendingMode.value === 'new' ? newPairsUpdatedAt.value : trendingUpdatedAt.value)
 const marketFeedLoaded = computed(() => trendingMode.value === 'new' ? newPairsLoaded.value : trendingLoaded.value)
 const activeLiquidityChanges = computed(() => trendingMode.value === 'new' ? newPairLiquidityChanges.value : liquidityChanges.value)
@@ -659,13 +729,17 @@ function formatMarketTotal(value: number | null) {
   return value === null ? 'N/A' : formatCurrency(value, true)
 }
 
+const marketFeedFreshnessWindowMs = 2 * 60 * 1000
 const marketFeedIsFresh = computed(() => marketFeedCoins.value.length > 0
   && !marketFeedError.value
+  && marketFeedCoins.value.some((coin) => coin.marketStatus === 'LIVE')
   && marketFeedUpdatedAt.value !== null
-  && notificationNow.value - marketFeedUpdatedAt.value.getTime() < 90_000)
-const marketFeedStatus = computed(() => marketFeedWarning.value && marketFeedCoins.value.length
-  ? 'PARTIAL'
-  : marketFeedIsFresh.value ? 'LIVE' : marketFeedCoins.value.length ? 'STALE' : 'FEED')
+  && notificationNow.value - marketFeedUpdatedAt.value.getTime() < marketFeedFreshnessWindowMs)
+const marketFeedStatus = computed(() => {
+  if (marketFeedError.value && marketFeedCoins.value.length) return 'STALE'
+  if (marketFeedIsFresh.value) return 'LIVE'
+  return marketFeedCoins.value.length ? 'STALE' : 'FEED'
+})
 const activeMarketFilterCount = computed(() => Object.entries(appliedMarketFilters.value)
   .filter(([key, value]) => key === 'risk' ? value !== 'all' : value !== '')
   .length + (trendingMode.value === 'new' && newPairsQualityOnly.value ? 1 : 0))
@@ -747,7 +821,20 @@ const sortedTrendingCoins = computed(() => [...visibleTrendingCoins.value].sort(
   return qualityOrder || movementOrder || a.rank - b.rank
 }))
 const displayedTrendingCoins = computed(() => sortedTrendingCoins.value.slice(0, 400))
-const unreadNotificationCount = computed(() => watchlistAlerts.value.filter((alert) => !alert.read).length + donationNotifications.value.filter((notification) => !notification.read).length)
+function holderRewardNotificationMatchesWallet(notification: HolderRewardNotification, walletAddress: string) {
+  return notification.chainId === 'solana'
+    ? notification.walletAddress === walletAddress
+    : notification.walletAddress.toLowerCase() === walletAddress.toLowerCase()
+}
+const visibleHolderRewardNotifications = computed(() => {
+  const session = walletSession.value
+  if (!session || session.authType !== 'wallet') return []
+  return holderRewardNotifications.value.filter((notification) =>
+    holderRewardNotificationMatchesWallet(notification, session.address))
+})
+const unreadNotificationCount = computed(() => watchlistAlerts.value.filter((alert) => !alert.read).length
+  + donationNotifications.value.filter((notification) => !notification.read).length
+  + visibleHolderRewardNotifications.value.filter((notification) => !notification.read).length)
 const tickerTrendingCoins = computed(() => {
   const seen = new Set<string>()
   return discoveryBaseCoins.value
@@ -771,6 +858,49 @@ const fastGrowerCount = computed(() => !marketFeedCoins.value.length && (marketF
   ? null
   : visibleTrendingCoins.value.filter((coin) => isFastGrower(coin)).length)
 const fastGrowerTabCount = computed(() => discoveryBaseCoins.value.filter((coin) => isFastGrower(coin)).length)
+function findTopPumpCoins(coins: TrendingMemecoin[]) {
+  return coins
+    .filter((coin) => coin.change24h !== null
+      && coin.change24h !== undefined
+      && coin.change24h > 0
+      && coin.risk.level !== 'danger'
+      && coin.risk.level !== 'critical'
+      && (coin.marketCapUsd == null || coin.marketCapUsd >= 20_000))
+    .sort((a, b) => (b.change24h ?? 0) - (a.change24h ?? 0))
+    .slice(0, 10)
+}
+const topPumpCoins = computed(() => trendingLoaded.value || newPairsLoaded.value
+  ? findTopPumpCoins(allLaunchCoins.value)
+  : pumpUpSnapshot.value?.coins ?? [])
+const isPumpUpSnapshotDue = computed(() => !pumpUpSnapshot.value
+  || notificationNow.value - Date.parse(pumpUpSnapshot.value.updatedAt) >= pumpUpRefreshIntervalMs)
+
+function updatePumpUpSnapshot() {
+  const gainers = findTopPumpCoins(allLaunchCoins.value)
+  const snapshot = { updatedAt: new Date().toISOString(), coins: gainers, dismissed: false }
+  pumpUpSnapshot.value = snapshot
+  savePumpUpSnapshot(snapshot)
+  return true
+}
+
+function dismissPumpUpPanel() {
+  if (!pumpUpSnapshot.value) return
+  const snapshot = { ...pumpUpSnapshot.value, dismissed: true }
+  pumpUpSnapshot.value = snapshot
+  savePumpUpSnapshot(snapshot)
+}
+
+let pumpUpRefreshInProgress = false
+async function refreshDailyPumpGainers() {
+  if (pumpUpRefreshInProgress || !isPumpUpSnapshotDue.value) return
+  pumpUpRefreshInProgress = true
+  try {
+    const refreshedFeeds = await Promise.all([loadTrending(), loadNewPairs()])
+    if (refreshedFeeds.some(Boolean)) updatePumpUpSnapshot()
+  } finally {
+    pumpUpRefreshInProgress = false
+  }
+}
 const reviewClearCount = computed(() => discoveryBaseCoins.value.filter((coin) => coin.risk.level === 'clear').length)
 const boostedCoinCount = computed(() => discoveryBaseCoins.value.filter((coin) => coin.promoted).length)
 
@@ -892,19 +1022,19 @@ function calculateLiquidityChanges(previousCoins: TrendingMemecoin[], nextCoins:
   }))
 }
 
-async function loadTrending() {
-  if (trendingLoading.value) return
+async function loadTrending(): Promise<boolean> {
+  if (trendingLoading.value) return false
+  let refreshed = false
   trendingLoading.value = true
   trendingError.value = ''
-  trendingWarning.value = ''
   try {
     const result = await fetchTrendingMemecoins()
     liquidityChanges.value = calculateLiquidityChanges(trendingCoins.value, result.coins)
     trendingCoins.value = result.coins
     trendingUpdatedAt.value = new Date(result.updatedAt)
     trendingLoaded.value = true
-    trendingWarning.value = result.warnings.join(' ')
     cacheTrendingFeed(result.coins, result.updatedAt)
+    refreshed = !result.stale
     if (result.stale) {
       trendingError.value = 'The live feed is temporarily unavailable. Showing the last successful market update.'
     }
@@ -917,21 +1047,22 @@ async function loadTrending() {
     trendingLoading.value = false
   }
   void refreshSavedTrendingMarkets()
+  return refreshed
 }
 
-async function loadNewPairs() {
-  if (newPairsLoading.value) return
+async function loadNewPairs(): Promise<boolean> {
+  if (newPairsLoading.value) return false
+  let refreshed = false
   newPairsLoading.value = true
   newPairsError.value = ''
-  newPairsWarning.value = ''
   try {
     const result = await fetchNewPairs()
     newPairLiquidityChanges.value = calculateLiquidityChanges(newPairCoins.value, result.coins)
     newPairCoins.value = result.coins
     newPairsUpdatedAt.value = new Date(result.updatedAt)
     newPairsLoaded.value = true
-    newPairsWarning.value = result.warnings.join(' ')
     cacheNewPairsFeed(result.coins, result.updatedAt)
+    refreshed = !result.stale
     if (result.stale) newPairsError.value = 'The live new-pair feed is temporarily unavailable. Showing the last successful update.'
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not load recently created pairs.'
@@ -941,6 +1072,7 @@ async function loadNewPairs() {
   } finally {
     newPairsLoading.value = false
   }
+  return refreshed
 }
 
 function selectTrendingMode(mode: 'all' | 'fast' | 'clear' | 'boosted' | 'new') {
@@ -960,6 +1092,10 @@ function refreshCurrentMarketFeed() {
 
 function handleMarketVisibilityChange() {
   if (document.visibilityState !== 'visible') return
+  if (isPumpUpSnapshotDue.value) {
+    void refreshDailyPumpGainers()
+    return
+  }
   if (trendingMode.value === 'new') {
     void loadNewPairs()
   } else {
@@ -974,6 +1110,16 @@ async function loadLandingEvents() {
     currentSlide.value = 0
   } catch {
     // Keep the built-in event cards available when the database is offline.
+  }
+}
+
+async function loadLandingPartnerships() {
+  try {
+    landingPartnerships.value = await fetchLandingPartnerships()
+    landingPartnershipError.value = ''
+  } catch (error) {
+    landingPartnershipError.value = 'Partner logos could not be loaded. Try again shortly.'
+    console.error('Could not load homepage partnerships:', error)
   }
 }
 
@@ -1017,6 +1163,54 @@ function saveDonationNotifications() {
   localStorage.setItem(donationNotificationsStorageKey, JSON.stringify(donationNotifications.value))
 }
 
+function saveHolderRewardNotifications() {
+  localStorage.setItem(holderRewardNotificationsStorageKey, JSON.stringify(holderRewardNotifications.value))
+}
+
+function recordHolderRewardClaim(claim: HolderRewardClaim, created = false) {
+  const existing = holderRewardNotifications.value.find((notification) => notification.id === claim.id)
+  if (!existing && !created) return
+  const notification: HolderRewardNotification = {
+    id: claim.id,
+    status: claim.status,
+    walletAddress: claim.walletAddress,
+    chainId: claim.chainId,
+    estimatedRewardTokens: claim.estimatedRewardTokens,
+    createdAt: claim.createdAt,
+    updatedAt: claim.updatedAt,
+    read: existing ? existing.read && existing.status === claim.status : false,
+  }
+  holderRewardNotifications.value = [
+    notification,
+    ...holderRewardNotifications.value.filter((item) => item.id !== claim.id),
+  ].slice(0, 50)
+  saveHolderRewardNotifications()
+}
+
+let holderRewardNotificationSyncInProgress = false
+let holderRewardNotificationSyncErrorLogged = false
+async function syncHolderRewardNotificationStatus() {
+  const session = walletSession.value
+  if (!session || session.authType !== 'wallet' || activePage.value === 'games' || holderRewardNotificationSyncInProgress) return
+  const hasPendingClaim = visibleHolderRewardNotifications.value.some((notification) => (
+    (notification.status === 'pending' || notification.status === 'processing')
+  ))
+  if (!hasPendingClaim) return
+  holderRewardNotificationSyncInProgress = true
+  try {
+    const claim = await fetchCurrentHolderRewardClaim(session.token)
+    if (walletSession.value?.token === session.token && claim) recordHolderRewardClaim(claim)
+    holderRewardNotificationSyncErrorLogged = false
+  } catch (error) {
+    if (!holderRewardNotificationSyncErrorLogged) {
+      console.error('Could not refresh holder reward notification status:', error)
+      holderRewardNotificationSyncErrorLogged = true
+    }
+  } finally {
+    holderRewardNotificationSyncInProgress = false
+  }
+}
+
 function recordDonationNotification(receipt: Omit<DonationNotification, 'id' | 'read' | 'status'>) {
   donationNotifications.value = [
     { ...receipt, id: `${receipt.chain}:${receipt.signature}`, status: 'submitted' as const, read: false },
@@ -1039,9 +1233,19 @@ function markDonationNotificationRead(notification: DonationNotification) {
   saveDonationNotifications()
 }
 
+function markHolderRewardNotificationRead(notification: HolderRewardNotification) {
+  notification.read = true
+  saveHolderRewardNotifications()
+}
+
 function removeDonationNotification(id: string) {
   donationNotifications.value = donationNotifications.value.filter((notification) => notification.id !== id)
   saveDonationNotifications()
+}
+
+function removeHolderRewardNotification(id: string) {
+  holderRewardNotifications.value = holderRewardNotifications.value.filter((notification) => notification.id !== id)
+  saveHolderRewardNotifications()
 }
 
 let notificationAudioContext: AudioContext | null = null
@@ -1081,11 +1285,59 @@ function removeWatchlistAlert(id: string) {
   saveWatchlistAlerts()
 }
 
+function openHolderRewardNotification(notification: HolderRewardNotification) {
+  markHolderRewardNotificationRead(notification)
+  notificationsOpen.value = false
+  activePage.value = 'games'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function markAllNotificationsRead() {
+  watchlistAlerts.value = watchlistAlerts.value.map((alert) => ({ ...alert, read: true }))
+  donationNotifications.value = donationNotifications.value.map((notification) => ({ ...notification, read: true }))
+  const visibleHolderRewardIds = new Set(visibleHolderRewardNotifications.value.map((notification) => notification.id))
+  holderRewardNotifications.value = holderRewardNotifications.value.map((notification) =>
+    visibleHolderRewardIds.has(notification.id) ? { ...notification, read: true } : notification)
+  saveWatchlistAlerts()
+  saveDonationNotifications()
+  saveHolderRewardNotifications()
+}
+
 function clearNotifications() {
   watchlistAlerts.value = []
   donationNotifications.value = []
+  const visibleHolderRewardIds = new Set(visibleHolderRewardNotifications.value.map((notification) => notification.id))
+  holderRewardNotifications.value = holderRewardNotifications.value.filter((notification) =>
+    !visibleHolderRewardIds.has(notification.id))
   saveWatchlistAlerts()
   saveDonationNotifications()
+  saveHolderRewardNotifications()
+}
+
+function holderRewardStatusLabel(status: HolderRewardClaim['status']) {
+  return status === 'pending'
+    ? 'PENDING PROCESSING'
+    : status === 'processing'
+      ? 'PROCESSING'
+      : status === 'successful'
+        ? 'REWARD SENT'
+        : 'NOT APPROVED'
+}
+
+function holderRewardNotificationDescription(status: HolderRewardClaim['status']) {
+  if (status === 'pending' || status === 'processing') {
+    return 'Manual review and transfer are estimated to take 1–2 hours. Timing may vary.'
+  }
+  return status === 'successful'
+    ? 'The reward transfer has been verified on-chain.'
+    : 'This claim was not approved. Review the holder rewards page for details.'
+}
+
+function formatHolderRewardAmount(amount: string) {
+  const parsed = Number(amount)
+  return Number.isFinite(parsed)
+    ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 }).format(parsed)
+    : amount
 }
 
 function openWatchlistAlert(alert: WatchlistPriceAlert) {
@@ -1346,6 +1598,7 @@ function handleAccountDeleted() {
   savedTrendingCoins.value = []
   watchlistAlerts.value = []
   donationNotifications.value = []
+  holderRewardNotifications.value = []
   favoritePriceMonitors.value = {}
   notificationSoundEnabled.value = true
   notificationsOpen.value = false
@@ -1354,6 +1607,7 @@ function handleAccountDeleted() {
     trendingWatchlistStorageKey,
     watchlistAlertsStorageKey,
     donationNotificationsStorageKey,
+    holderRewardNotificationsStorageKey,
     favoritePriceMonitorsStorageKey,
     notificationSoundStorageKey,
   ]) {
@@ -1393,12 +1647,14 @@ async function runScan() {
 
 let refreshTimer: number | undefined
 let newPairsRefreshTimer: number | undefined
+let pumpUpRefreshTimer: number | undefined
 let siteThemeTimer: number | undefined
 let landingSlideTimer: number | undefined
 let ownerDashboardTimer: number | undefined
 let watchlistPriceTimer: number | undefined
 let favoritePriceTimer: number | undefined
 let notificationClockTimer: number | undefined
+let holderRewardNotificationRefreshTimer: number | undefined
 let appUpdateCheckTimer: number | undefined
 let appStateListener: PluginListenerHandle | undefined
 let marketRefreshInProgress = false
@@ -1674,8 +1930,10 @@ onMounted(() => {
   void loadMarket()
   if (document.visibilityState === 'visible') {
     void loadLandingEvents()
-    void loadTrending()
-    void loadNewPairs()
+    void loadLandingPartnerships()
+    void Promise.all([loadTrending(), loadNewPairs()]).then((refreshedFeeds) => {
+      if (isPumpUpSnapshotDue.value && refreshedFeeds.some(Boolean)) updatePumpUpSnapshot()
+    })
   }
   void refreshSavedTrendingMarkets()
   refreshTimer = window.setInterval(() => {
@@ -1683,9 +1941,12 @@ onMounted(() => {
     void loadLandingEvents()
     if (trendingMode.value === 'new') void loadNewPairs()
     else void loadTrending()
-  }, 30_000)
+  }, marketDataRefreshIntervalMs)
   newPairsRefreshTimer = window.setInterval(() => {
     if (document.visibilityState === 'visible' && trendingMode.value !== 'new') void loadNewPairs()
+  }, marketDataRefreshIntervalMs)
+  pumpUpRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshDailyPumpGainers()
   }, 60_000)
   siteThemeTimer = window.setInterval(() => { void loadSiteTheme() }, 15_000)
 
@@ -1704,6 +1965,10 @@ onMounted(() => {
     if (favorites.value.length) void loadMarket()
   }, 30_000)
   notificationClockTimer = window.setInterval(() => { notificationNow.value = Date.now() }, 60_000)
+  void syncHolderRewardNotificationStatus()
+  holderRewardNotificationRefreshTimer = window.setInterval(() => {
+    void syncHolderRewardNotificationStatus()
+  }, 60_000)
 })
 
 onUnmounted(() => {
@@ -1714,12 +1979,14 @@ onUnmounted(() => {
   window.removeEventListener('appinstalled', markPwaInstalled)
   window.clearInterval(refreshTimer)
   window.clearInterval(newPairsRefreshTimer)
+  window.clearInterval(pumpUpRefreshTimer)
   window.clearInterval(siteThemeTimer)
   window.clearInterval(landingSlideTimer)
   window.clearInterval(ownerDashboardTimer)
   window.clearInterval(watchlistPriceTimer)
   window.clearInterval(favoritePriceTimer)
   window.clearInterval(notificationClockTimer)
+  window.clearInterval(holderRewardNotificationRefreshTimer)
   window.clearInterval(appUpdateCheckTimer)
   if (halloweenMessageTimer !== undefined) window.clearTimeout(halloweenMessageTimer)
 })
@@ -1741,7 +2008,7 @@ onUnmounted(() => {
           <button v-if="adminRole === 'owner'" type="button" :class="{ active: adminSection === 'donors' }" @click="adminSection = 'donors'; void loadDonorDashboard()">Donor activity</button>
           <button type="button" :class="{ active: adminSection === 'chat' }" @click="adminSection = 'chat'">Admin chat</button>
         </nav>
-        <AdminContentDashboard v-if="adminSection === 'content'" :token="walletSession.token" :role="adminRole" @theme-updated="applySiteTheme" />
+        <AdminContentDashboard v-if="adminSection === 'content'" :token="walletSession.token" :role="adminRole" @theme-updated="applySiteTheme" @partnerships-updated="loadLandingPartnerships" />
         <AdminChatDashboard v-else-if="adminSection === 'chat'" :token="walletSession.token" :wallet-address="walletSession.address" :role="adminRole" />
         <OwnerDonorDashboard v-else-if="adminRole === 'owner'" :dashboard="donorDashboard" :loading="donorDashboardLoading" :error="donorDashboardError" @refresh="loadDonorDashboard" />
       </section>
@@ -1843,12 +2110,60 @@ onUnmounted(() => {
         <div class="scanner-top-actions">
           <div class="feed-state">
             <span :class="marketFeedStatus === 'LIVE' ? 'feed-live' : 'feed-sample'"></span>
-            {{ marketFeedStatus === 'LIVE' ? (trendingMode === 'new' ? 'NEW PAIRS LIVE' : 'FRESH FEED LIVE') : marketFeedLoading ? 'FINDING PAIRS' : marketFeedStatus === 'PARTIAL' ? 'FEED PARTIAL' : marketFeedStatus === 'STALE' ? 'FEED STALE' : 'FRESH FEED OFFLINE' }}
+            {{ marketFeedStatus === 'LIVE' ? (trendingMode === 'new' ? 'NEW PAIRS LIVE' : 'FRESH FEED LIVE') : marketFeedLoading ? 'FINDING PAIRS' : marketFeedStatus === 'STALE' ? 'FEED STALE' : 'FRESH FEED OFFLINE' }}
           </div>
           <div class="watchlist-notifications">
-            <button class="notification-trigger" type="button" :aria-expanded="notificationsOpen" aria-label="Notifications" @click="primeNotificationAudio(); notificationsOpen = !notificationsOpen"><Bell :size="17" :stroke-width="1.8" /><i v-if="unreadNotificationCount">{{ unreadNotificationCount }}</i></button>
-            <section v-if="notificationsOpen" class="notification-popover" aria-label="Notifications">
-              <header class="notification-header"><strong>Notifications</strong><div class="notification-tools"><label><input type="checkbox" :checked="notificationSoundEnabled" @change="setNotificationSound(($event.target as HTMLInputElement).checked)" /> SOUND</label><button type="button" :disabled="watchlistAlerts.length + donationNotifications.length === 0" @click="clearNotifications">CLEAR ALL</button><button type="button" aria-label="Close notifications" @click="notificationsOpen = false">×</button></div></header>
+            <button
+              class="notification-trigger"
+              type="button"
+              :aria-expanded="notificationsOpen"
+              aria-haspopup="dialog"
+              aria-controls="app-notification-panel"
+              :aria-label="unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : 'Notifications'"
+              @keydown.esc.stop.prevent="notificationsOpen = false"
+              @click="primeNotificationAudio(); notificationsOpen = !notificationsOpen"
+            ><Bell :size="17" :stroke-width="1.8" /><i v-if="unreadNotificationCount">{{ unreadNotificationCount }}</i></button>
+            <section
+              v-if="notificationsOpen"
+              id="app-notification-panel"
+              class="notification-popover"
+              role="dialog"
+              aria-labelledby="app-notification-title"
+              @keydown.esc.stop.prevent="notificationsOpen = false"
+            >
+              <header class="notification-header">
+                <div class="notification-heading">
+                  <strong id="app-notification-title">Notifications <span>{{ unreadNotificationCount }} unread</span></strong>
+                  <small>Claims, donations and watchlist updates</small>
+                </div>
+                <div class="notification-tools">
+                  <label><input type="checkbox" :checked="notificationSoundEnabled" @change="setNotificationSound(($event.target as HTMLInputElement).checked)" /> SOUND</label>
+                  <button type="button" :disabled="unreadNotificationCount === 0" @click="markAllNotificationsRead">MARK READ</button>
+                  <button type="button" :disabled="watchlistAlerts.length + donationNotifications.length + visibleHolderRewardNotifications.length === 0" @click="clearNotifications">CLEAR ALL</button>
+                  <button type="button" aria-label="Close notifications" @click="notificationsOpen = false">×</button>
+                </div>
+              </header>
+              <article
+                v-for="notification in visibleHolderRewardNotifications"
+                :key="notification.id"
+                class="notification-item"
+                :class="{ 'notification-item-unread': !notification.read }"
+              >
+                <button type="button" class="notification-open" @click="openHolderRewardNotification(notification)">
+                  <span
+                    class="notification-direction"
+                    :class="`reward-${notification.status}`"
+                    aria-hidden="true"
+                  >{{ notification.status === 'successful' ? '✓' : notification.status === 'rejected' ? '!' : '↻' }}</span>
+                  <span>
+                    <strong>Holder reward claim · {{ holderRewardStatusLabel(notification.status) }}</strong>
+                    <small>≈ {{ formatHolderRewardAmount(notification.estimatedRewardTokens) }} $SRC · {{ new Date(notification.updatedAt).toLocaleString() }}</small>
+                    <small class="notification-description">{{ holderRewardNotificationDescription(notification.status) }}</small>
+                  </span>
+                  <b v-if="!notification.read" aria-label="Unread">•</b>
+                </button>
+                <button type="button" class="notification-remove" :aria-label="`Remove holder reward notification`" title="Remove notification" @click="removeHolderRewardNotification(notification.id)">×</button>
+              </article>
               <article v-for="notification in donationNotifications" :key="notification.id" class="notification-item">
                 <a v-if="notification.status === 'submitted'" class="notification-open" :href="notification.explorerUrl" target="_blank" rel="noreferrer" @click="markDonationNotificationRead(notification)">
                   <span class="notification-direction alert-up">✓</span>
@@ -1870,7 +2185,7 @@ onUnmounted(() => {
                 </button>
                 <button type="button" class="notification-remove" :aria-label="`Remove ${alert.name} notification`" title="Remove notification" @click="removeWatchlistAlert(alert.id)">×</button>
               </article>
-              <p v-if="watchlistAlerts.length === 0 && donationNotifications.length === 0" class="notification-empty">Donation receipts and watchlist price alerts will appear here.</p>
+              <p v-if="watchlistAlerts.length === 0 && donationNotifications.length === 0 && visibleHolderRewardNotifications.length === 0" class="notification-empty">Claim updates, donation receipts and watchlist alerts will appear here.</p>
             </section>
           </div>
           <DonateButton @transaction="recordDonationNotification" @transaction-failed="recordDonationFailure" />
@@ -2212,6 +2527,35 @@ onUnmounted(() => {
             />
           </div>
         </section>
+
+        <section
+          v-if="landingPartnerships.length || landingPartnershipError"
+          class="landing-partnerships"
+          aria-labelledby="landing-partnerships-title"
+        >
+          <div class="landing-partnerships-heading">
+            <div id="landing-partnerships-title" class="scan-eyebrow"><span></span> PARTNERSHIPS &amp; INVESTORS</div>
+          </div>
+          <div v-if="landingPartnerships.length" class="partnership-marquee" aria-label="Homepage partner logos">
+            <div class="partnership-marquee-track">
+              <div
+                v-for="group in 4"
+                :key="group"
+                class="partnership-marquee-group"
+                :aria-hidden="group > 1"
+                :inert="group > 1"
+              >
+                <div v-for="partnership in landingPartnerships" :key="`${group}:${partnership.id}`" class="partnership-logo-card">
+                  <img :src="partnership.logoUrl" :alt="`${partnership.name} logo`" loading="lazy" decoding="async" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="landing-partnership-error" role="alert">
+            <span>{{ landingPartnershipError }}</span>
+            <button type="button" @click="loadLandingPartnerships">RETRY</button>
+          </div>
+        </section>
       </section>
 
       <section v-else-if="activePage === 'scanner'" class="scan-page">
@@ -2254,6 +2598,7 @@ onUnmounted(() => {
           :connected-wallet-address="walletSession?.authType === 'wallet' ? walletSession.address : undefined"
           :username="walletSession?.username"
           @open-wallet-login="openWalletLogin"
+          @holder-reward-claim="recordHolderRewardClaim"
         />
       </section>
       <section v-else-if="activePage === 'leaderboard'" class="market-page leaderboard-market-page">
@@ -2272,6 +2617,35 @@ onUnmounted(() => {
 
         <template v-if="activePage === 'markets'">
           <div class="market-totals"><div><span>FRESH PAIRS</span><strong>{{ freshPairCount === null ? 'N/A' : freshPairCount }}</strong></div><div><span>COMBINED LIQUIDITY</span><strong>{{ formatMarketTotal(totalTrendingLiquidity) }}</strong><small>{{ marketMetricCoverage(visibleTrendingCoins, 'liquidityUsd') }}</small></div><div><span>24H VOLUME</span><strong>{{ formatMarketTotal(totalTrendingVolume) }}</strong><small>{{ marketMetricCoverage(visibleTrendingCoins, 'volume24h') }}</small></div><div><span>FAST GROWERS · {{ selectedMarketTimeframe.toUpperCase() }}</span><strong>{{ fastGrowerCount === null ? 'N/A' : fastGrowerCount }}</strong></div></div>
+          <div v-if="pumpUpPanelVisible" class="pump-up-overlay" role="presentation" @click.self="dismissPumpUpPanel">
+            <section class="pump-up-panel" role="dialog" aria-modal="true" aria-labelledby="pump-up-title" aria-label="Top 10 memecoin 24 hour gainers">
+              <header class="pump-up-header">
+                <div>
+                  <span class="pump-up-kicker"><i></i> LIVE MARKET PULSE</span>
+                  <h2 id="pump-up-title">Top 10 Memecoins <em>– 24H Gainers</em></h2>
+                  <p>Biggest 24-hour gains across detected memecoins</p>
+                </div>
+                <strong class="pump-up-badge">PUMP UP 🚀</strong>
+              </header>
+              <div v-if="topPumpCoins.length" class="pump-up-grid">
+                <div v-for="(coin, index) in topPumpCoins" :key="`${coin.chainId}:${coin.address}`" class="pump-up-card">
+                  <span class="pump-up-rank">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <TokenLogo :src="coin.image" :symbol="coin.symbol" :address="coin.address" :size="34" />
+                  <span class="pump-up-token">
+                    <strong>{{ coin.name }}</strong>
+                    <small>{{ coin.symbol }}</small>
+                  </span>
+                  <strong class="pump-up-change">▲ {{ coin.change24h?.toFixed(2) }}%</strong>
+                </div>
+              </div>
+              <p v-else class="pump-up-empty">No qualifying 24-hour gainers were detected in this update. We’ll check again at the next daily refresh.</p>
+              <footer class="pump-up-footer">
+                <span>Memecoin market is heating up! 🔥</span>
+                <small>24H gains · Updated {{ marketFeedUpdatedAt ? marketFeedUpdatedAt.toLocaleTimeString() : '—' }}</small>
+                <button class="pump-up-close" type="button" aria-label="Close Pump Up gainers panel" title="Hide until the next daily update" @click="dismissPumpUpPanel">× <span>Close</span></button>
+              </footer>
+            </section>
+          </div>
           <div class="market-timeframes" role="group" aria-label="Price movement timeframe">
             <span>PRICE MOVE</span>
             <button v-for="timeframe in (['m5', 'h1', 'h6', 'h24'] as const)" :key="timeframe" type="button" :class="{ active: selectedMarketTimeframe === timeframe }" :aria-pressed="selectedMarketTimeframe === timeframe" @click="selectedMarketTimeframe = timeframe">{{ timeframe === 'm5' ? '5M' : timeframe === 'h1' ? '1H' : timeframe === 'h6' ? '6H' : '24H' }}</button>
@@ -2347,10 +2721,6 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
-          <details v-if="marketFeedWarning && marketFeedCoins.length" class="market-warning" role="status">
-            <summary>PARTIAL FEED <span aria-hidden="true">ⓘ</span></summary>
-            <span class="market-warning-detail">{{ marketFeedWarning }}</span>
-          </details>
           <div v-if="marketFeedError && marketFeedCoins.length" class="market-error" role="status"><strong>Showing last known pair data</strong><span>{{ marketFeedError }} Market values may be out of date.</span><button type="button" @click="refreshCurrentMarketFeed">RETRY ↻</button></div>
           <div v-if="marketFeedError && !marketFeedCoins.length" class="market-error" role="alert"><strong>{{ trendingMode === 'new' ? 'New-pair feed unavailable' : 'Live launch feed unavailable' }}</strong><span>{{ marketFeedError }}</span><button type="button" @click="refreshCurrentMarketFeed">RETRY ↻</button></div>
           <div v-else-if="marketFeedLoading && !marketFeedCoins.length" class="market-loading market-skeleton" role="status"><span></span><span></span><span></span><span></span><small>{{ trendingMode === 'new' ? 'Discovering recently created pairs…' : 'Loading live market pairs…' }}</small></div>
@@ -2360,7 +2730,7 @@ onUnmounted(() => {
           <div v-else-if="trendingMode === 'clear' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No fully clear reviews in the current fresh pool list.</strong><span>That does not make other tokens safe; their review may have warnings or missing data.</span></div>
           <div v-else-if="trendingMode === 'boosted' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No boosted coins found in the current fresh pool list.</strong><span>Boosted listings will appear here when they match the current launch and market data filters.</span></div>
           <div v-else-if="visibleTrendingCoins.length === 0" class="market-empty"><strong>No pairs match the selected filters.</strong><span>Adjust the chain, timeframe, search, or advanced filters.</span></div>
-          <TrendingTable v-else :coins="displayedTrendingCoins" :timeframe="selectedMarketTimeframe" :show-seconds-age="trendingMode === 'new'" :watchlist-keys="savedTrendingKeys" :liquidity-changes="activeLiquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
+          <TrendingTable v-else :coins="displayedTrendingCoins" :timeframe="selectedMarketTimeframe" :show-seconds-age="trendingMode === 'new'" :watchlist-keys="savedTrendingKeys" :pump-up-keys="topPumpCoins.map((coin) => marketFeedCoinKey(coin))" :liquidity-changes="activeLiquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
           <div class="market-foot"><span>{{ trendingMode === 'new' ? (newPairsQualityOnly ? 'Quality picks require score ≥55, liquidity ≥$5K, 24h volume ≥$1K, and a clear or caution review; they are not safety guarantees.' : 'Latest pools from supported providers; up to 200 unique tokens, limited to pools created within the last 30 days. Pool age uses the provider creation timestamp.') : 'Showing up to 100 ranked pools from supported chains, created within the last 30 days.' }}</span><span>Quality tiers combine available liquidity, volume, activity, momentum, and review data; they are not safety guarantees.</span></div>
         </template>
 
@@ -2974,6 +3344,98 @@ onUnmounted(() => {
 
 .landing-intro-action span {
   font-size: 1.1rem;
+}
+
+.landing-partnerships {
+  position: relative;
+  overflow: hidden;
+  margin: 42px 0;
+  padding: 18px 0 14px;
+  border: 1px solid rgba(91, 162, 153, 0.3);
+  background: linear-gradient(125deg, #071b1c, #0b2728 58%, #092426);
+}
+
+.landing-partnerships-heading {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 20px 14px;
+  text-align: center;
+}
+
+.landing-partnerships-heading .scan-eyebrow {
+  justify-content: center;
+  color: #b4d2d3;
+}
+
+.partnership-marquee {
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+}
+
+.partnership-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: partnership-marquee-scroll 36s linear infinite;
+}
+
+.partnership-marquee-group {
+  display: flex;
+  flex: 0 0 max-content;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  box-sizing: border-box;
+  padding: 0 14px;
+}
+
+.partnership-logo-card {
+  display: grid;
+  min-width: 112px;
+  min-height: 100px;
+  flex: 0 0 clamp(112px, 14vw, 150px);
+  align-content: center;
+  justify-items: center;
+  padding: 8px;
+}
+
+.partnership-logo-card img {
+  display: block;
+  width: 100%;
+  max-width: 134px;
+  height: 68px;
+  object-fit: contain;
+  object-position: center;
+  mix-blend-mode: screen;
+}
+
+.landing-partnership-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 20px;
+  color: #85463e;
+  font-size: 0.8rem;
+}
+
+.landing-partnership-error button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #aeb9a3;
+  background: #fff;
+  color: #40533b;
+  font: 700 0.65rem 'DM Mono', monospace;
+}
+
+@keyframes partnership-marquee-scroll {
+  to { transform: translateX(-25%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .partnership-marquee { overflow-x: auto; mask-image: none; }
+  .partnership-marquee-track { animation: none; }
+  .partnership-marquee-group[aria-hidden='true'] { display: none; }
 }
 
 .landing-platform,
@@ -4300,6 +4762,31 @@ onUnmounted(() => {
   .landing-intro-action {
     width: 100%;
     justify-content: space-between;
+  }
+
+  .landing-partnerships {
+    margin-bottom: 30px;
+    padding: 14px 0 11px;
+  }
+
+  .landing-partnerships-heading {
+    justify-content: center;
+    margin: 0 14px 11px;
+  }
+
+  .partnership-marquee-group {
+    gap: 10px;
+    padding: 0 10px;
+  }
+
+  .partnership-logo-card {
+    min-width: 104px;
+    min-height: 88px;
+    flex-basis: clamp(104px, 30vw, 130px);
+  }
+
+  .partnership-logo-card img {
+    height: 58px;
   }
 
   .landing-section-heading {

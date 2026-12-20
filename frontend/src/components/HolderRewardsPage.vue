@@ -12,7 +12,10 @@ import {
 } from '../lib/api'
 
 const props = defineProps<{ token?: string; connectedWalletAddress?: string; username?: string }>()
-const emit = defineEmits<{ 'open-wallet-login': [] }>()
+const emit = defineEmits<{
+  'open-wallet-login': []
+  'holder-reward-claim': [claim: HolderRewardClaim, shouldCreateNotification: boolean]
+}>()
 const claimStatusLabels: Record<HolderRewardClaim['status'], string> = {
   pending: 'REQUEST PENDING',
   processing: 'PROCESSING',
@@ -203,6 +206,7 @@ async function refreshClaimStatus() {
   claimError.value = ''
   try {
     activeClaim.value = await fetchCurrentHolderRewardClaim(props.token)
+    if (activeClaim.value) emit('holder-reward-claim', activeClaim.value, false)
   } catch (cause) {
     claimError.value = cause instanceof Error ? cause.message : 'Could not load this week’s claim status.'
   } finally {
@@ -225,8 +229,9 @@ async function claimWeeklyReward() {
   try {
     const response = await submitHolderRewardClaim(props.token)
     activeClaim.value = response.claim
+    emit('holder-reward-claim', response.claim, true)
     claimNotice.value = response.created
-      ? 'Your weekly claim is in the admin queue. Tokens are sent manually after review.'
+      ? 'Your claim is pending processing. Estimated review and transfer time is 1–2 hours; timing may vary.'
       : 'A claim for this wallet is already recorded for this week.'
   } catch (cause) {
     claimError.value = cause instanceof Error ? cause.message : 'Could not submit this week’s claim.'
@@ -476,7 +481,7 @@ onUnmounted(() => {
             <p v-else-if="!connectedWalletAddress" class="holder-claim-help">Connect a wallet to make a claim. Email sign-in alone cannot claim on-chain token rewards.</p>
             <p v-else-if="!walletMatches" class="holder-claim-help">Claims are restricted to your signed-in wallet. Check its balance, or switch to the checked wallet.</p>
             <p v-else-if="activeClaim" class="holder-claim-help" role="status">
-              {{ activeClaim.status === 'pending' ? 'Your claim is waiting for admin review.' : activeClaim.status === 'processing' ? 'Your reward is being processed manually.' : activeClaim.status === 'successful' ? 'The finalized on-chain reward transfer has been verified.' : 'This claim was not approved. You can try again next week.' }}
+              {{ activeClaim.status === 'pending' ? 'Pending processing. Manual review and transfer are estimated to take 1–2 hours; timing may vary.' : activeClaim.status === 'processing' ? 'Your reward is being processed manually. Estimated review and transfer time is 1–2 hours; timing may vary.' : activeClaim.status === 'successful' ? 'The finalized on-chain reward transfer has been verified.' : 'This claim was not approved. You can try again next week.' }}
             </p>
             <p v-if="claimNotice" class="holder-claim-help" role="status">{{ claimNotice }}</p>
             <p v-if="claimError" class="holder-claim-error" role="alert">{{ claimError }}</p>

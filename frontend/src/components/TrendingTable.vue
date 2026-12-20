@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{
   showSecondsAge?: boolean
   watchlistKeys?: string[]
   liquidityChanges?: Record<string, { amount: number; percent: number } | null>
+  pumpUpKeys?: string[]
 }>(), { timeframe: 'h24', showSecondsAge: false })
 
 const emit = defineEmits<{
@@ -215,7 +216,7 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
           <td class="rank-cell">{{ String(rank).padStart(2, '0') }}</td>
           <td class="token-cell">
             <TokenLogo :src="coin.image" :symbol="coin.symbol" :address="coin.address" :size="29" />
-            <div><div class="token-name-line"><button class="token-detail-trigger" type="button" :aria-label="`View ${coin.name} market details`" @click.stop="emit('select', coin)">{{ coin.name }}</button><span v-if="coin.promotedVerified" class="promoted-badge" title="Paid promotion approved by an admin. This badge does not certify token safety.">✓ PROMOTED</span><span v-else-if="coin.promoted" class="boost-tag" title="This token appears in DexScreener's boosted listings">BOOSTED</span></div><span>{{ coin.symbol }} · {{ coin.address.slice(0, 5) }}…{{ coin.address.slice(-4) }}</span></div>
+            <div><div class="token-name-line"><button class="token-detail-trigger" type="button" :aria-label="`View ${coin.name} market details`" @click.stop="emit('select', coin)">{{ coin.name }}</button><span v-if="pumpUpKeys?.includes(coinKey(coin))" class="pump-up-row-badge" title="Top 24-hour memecoin gainer">🔥 PUMP</span><span v-if="coin.promotedVerified" class="promoted-badge" title="Paid promotion approved by an admin. This badge does not certify token safety.">✓ PROMOTED</span><span v-else-if="coin.promoted" class="boost-tag" title="This token appears in DexScreener's boosted listings">BOOSTED</span></div><span>{{ coin.symbol }} · {{ coin.address.slice(0, 5) }}…{{ coin.address.slice(-4) }}</span></div>
           </td>
           <td><span class="chain-tag" :class="chainThemeClass(coin.chainId, coin.chain)">{{ coin.chain }}</span></td>
           <td><div class="quality-score" :class="qualityClass(coin)" :title="coin.qualityReasons?.join(' ') || 'Insufficient data to calculate a quality score.'"><strong>{{ coin.qualityScore == null ? '—' : coin.qualityScore.toFixed(0) }}</strong><small>{{ coin.qualityTier || 'INSUFFICIENT' }}</small></div></td>

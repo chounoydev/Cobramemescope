@@ -38,8 +38,14 @@ async function getFeedPromotions(warnings) {
 }
 
 function meetsSolanaQualityRule(coin) {
-  if (coin?.chainId !== 'solana') return true
-  return typeof coin.qualityScore === 'number' && coin.qualityScore >= 70 && coin.qualityScore <= 99
+  if (coin?.risk?.level === 'danger' || coin?.risk?.level === 'critical') return false
+  if (typeof coin?.marketCapUsd === 'number' && coin.marketCapUsd > 0 && coin.marketCapUsd < 20_000) return false
+  if (typeof coin?.qualityScore === 'number'
+    && coin.qualityScore < 50
+    && typeof coin?.marketCapUsd === 'number'
+    && coin.marketCapUsd > 0
+    && coin.marketCapUsd < 50_000) return false
+  return true
 }
 
 function mapPromotedToken(token, rank, existingCoin) {
@@ -146,7 +152,7 @@ router.get('/trending/pairs', trendingLimiter, async (request, response, next) =
       coins,
       updatedAt: result.updatedAt,
       windowDays: 30,
-      refreshSeconds: 30,
+      refreshSeconds: 60,
       stale: result.stale,
       warnings: [...result.warnings, ...promotionWarnings],
     })
@@ -314,7 +320,7 @@ router.get('/trending', trendingLimiter, async (request, response, next) => {
       coins,
       updatedAt,
       windowDays: 30,
-      refreshSeconds: 30,
+      refreshSeconds: 60,
       excludedChange24h: -20,
       stale: result.stale || recentPairs.stale,
       warnings: [

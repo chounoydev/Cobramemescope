@@ -63,6 +63,18 @@ export async function ensureContentTables() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `)
+  await query(`
+    CREATE TABLE IF NOT EXISTS landing_partnerships (
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      logo_url TEXT NOT NULL,
+      website_url TEXT NOT NULL DEFAULT '',
+      display_order INTEGER NOT NULL DEFAULT 0,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `)
   const existing = await query('SELECT 1 FROM landing_events LIMIT 1')
   if (existing.rowCount === 0) {
     for (const [index, event] of defaultEvents.entries()) {
@@ -139,6 +151,55 @@ export async function saveLandingEvent(event, id = null) {
 export async function deleteLandingEvent(id) {
   await ensureContentTables()
   const result = await query('DELETE FROM landing_events WHERE id = $1', [id])
+  return result.rowCount > 0
+}
+
+function mapLandingPartnership(row) {
+  return {
+    id: String(row.id),
+    name: row.name,
+    logoUrl: row.logo_url,
+    displayOrder: row.display_order,
+    active: row.active,
+  }
+}
+
+export async function listLandingPartnerships(includeInactive = false) {
+  await ensureContentTables()
+  const result = await query(
+    `SELECT * FROM landing_partnerships
+     WHERE $1::BOOLEAN OR active = TRUE
+     ORDER BY display_order, id`,
+    [includeInactive],
+  )
+  return result.rows.map(mapLandingPartnership)
+}
+
+export async function saveLandingPartnership(partnership, id = null) {
+  await ensureContentTables()
+  if (id) {
+    const result = await query(
+      `UPDATE landing_partnerships
+       SET name = $1, logo_url = $2, website_url = '', display_order = $3, active = $4, updated_at = NOW()
+       WHERE id = $5
+       RETURNING *`,
+      [partnership.name, partnership.logoUrl, partnership.displayOrder, partnership.active, id],
+    )
+    return result.rows[0] ? mapLandingPartnership(result.rows[0]) : null
+  }
+
+  const result = await query(
+    `INSERT INTO landing_partnerships (name, logo_url, website_url, display_order, active)
+     VALUES ($1, $2, '', $3, $4)
+     RETURNING *`,
+    [partnership.name, partnership.logoUrl, partnership.displayOrder, partnership.active],
+  )
+  return mapLandingPartnership(result.rows[0])
+}
+
+export async function deleteLandingPartnership(id) {
+  await ensureContentTables()
+  const result = await query('DELETE FROM landing_partnerships WHERE id = $1', [id])
   return result.rowCount > 0
 }
 

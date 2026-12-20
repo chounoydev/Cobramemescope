@@ -418,6 +418,36 @@
   color: #e0e7d9;
 }
 
+.dark-mode .notification-heading > small,
+.dark-mode .notification-description {
+  color: #aab79e !important;
+}
+
+.dark-mode .notification-heading > strong span {
+  background: #2b3828;
+  color: #c5e294;
+}
+
+.dark-mode .notification-item-unread {
+  background: #202a1f;
+}
+
+.dark-mode .notification-direction.reward-pending,
+.dark-mode .notification-direction.reward-processing {
+  background: #293548;
+  color: #b7c9ed;
+}
+
+.dark-mode .notification-direction.reward-successful {
+  background: #2b3828;
+  color: #c5e294;
+}
+
+.dark-mode .notification-direction.reward-rejected {
+  background: #402b29;
+  color: #e8aaa1;
+}
+
 .dark-mode .notification-item:hover {
   background: #243024;
 }
@@ -2994,6 +3024,41 @@
 
 :root.dark-mode .admin-image-preview {
   background: #141c15;
+}
+
+:root.dark-mode .admin-partnership-panel,
+:root.dark-mode .admin-partnership-list {
+  border-color: #354136;
+  background: #19221b;
+  color: #e5ebdf;
+}
+
+:root.dark-mode .admin-partnership-row {
+  border-color: #303d31;
+}
+
+:root.dark-mode .admin-partnership-row > img,
+:root.dark-mode .admin-partnership-preview {
+  border-color: #39483a;
+  background: #141c15;
+}
+
+:root.dark-mode .admin-partnership-copy > strong {
+  color: #e5ebdf;
+}
+
+:root.dark-mode .admin-partnership-copy > small,
+:root.dark-mode .admin-partnership-form > label,
+:root.dark-mode .admin-partnership-form label > small {
+  color: #a4b09f;
+}
+
+:root.dark-mode .admin-partnership-toggle {
+  color: #cbd6c3;
+}
+
+:root.dark-mode .admin-partnership-panel .admin-empty {
+  color: #a4b09f;
 }
 
 :root.dark-mode .admin-theme-option.selected {

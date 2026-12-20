@@ -279,6 +279,14 @@ export type LandingEvent = {
   displayOrder: number
 }
 
+export type LandingPartnership = {
+  id: string
+  name: string
+  logoUrl: string
+  displayOrder: number
+  active: boolean
+}
+
 export type StaffWallet = {
   walletAddress: string
   createdAt: string
@@ -676,7 +684,7 @@ export async function fetchNewPairs(): Promise<{ coins: TrendingMemecoin[]; upda
     coins: payload.coins,
     updatedAt: payload.updatedAt || new Date().toISOString(),
     windowDays: payload.windowDays || 30,
-    refreshSeconds: payload.refreshSeconds || 30,
+    refreshSeconds: payload.refreshSeconds || 60,
     stale: payload.stale === true,
     warnings: Array.isArray(payload.warnings) ? payload.warnings.filter((warning): warning is string => typeof warning === 'string') : [],
   }
@@ -813,6 +821,21 @@ export async function fetchLandingEvents(): Promise<LandingEvent[]> {
   return payload.events.map((event) => ({ ...event, imageUrl: resolveApiResourceUrl(event.imageUrl) }))
 }
 
+export async function fetchLandingPartnerships(): Promise<LandingPartnership[]> {
+  const response = await fetch(`${apiBaseUrl}/api/content/partnerships`, { cache: 'no-store' })
+  const payload = await readApiResponse<{ partnerships?: LandingPartnership[]; error?: string }>(
+    response,
+    'Could not load landing partnerships.',
+  )
+  if (!response.ok || !Array.isArray(payload.partnerships)) {
+    throw new Error(payload.error || 'Could not load landing partnerships.')
+  }
+  return payload.partnerships.map((partnership) => ({
+    ...partnership,
+    logoUrl: resolveApiResourceUrl(partnership.logoUrl),
+  }))
+}
+
 export async function fetchSiteTheme(): Promise<SeasonalTheme> {
   let lastError: Error | null = null
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -883,6 +906,35 @@ export async function fetchAdminEvents(token: string): Promise<LandingEvent[]> {
   return payload.events.map((event) => ({ ...event, imageUrl: resolveApiResourceUrl(event.imageUrl) }))
 }
 
+export async function fetchAdminPartnerships(token: string): Promise<LandingPartnership[]> {
+  const payload = await adminRequest<{ partnerships?: LandingPartnership[] }>(token, '/api/admin/partnerships')
+  if (!Array.isArray(payload.partnerships)) throw new Error('The partnership list was not returned.')
+  return payload.partnerships.map((partnership) => ({
+    ...partnership,
+    logoUrl: resolveApiResourceUrl(partnership.logoUrl),
+  }))
+}
+
+export async function saveAdminPartnership(
+  token: string,
+  partnership: Omit<LandingPartnership, 'id'>,
+  id: string | null,
+): Promise<LandingPartnership> {
+  const saved = await adminRequest<LandingPartnership>(
+    token,
+    id ? `/api/admin/partnerships/${encodeURIComponent(id)}` : '/api/admin/partnerships',
+    {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(partnership),
+    },
+  )
+  return { ...saved, logoUrl: resolveApiResourceUrl(saved.logoUrl) }
+}
+
+export async function deleteAdminPartnership(token: string, id: string): Promise<void> {
+  await adminRequest<null>(token, `/api/admin/partnerships/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
 export function saveAdminEvent(token: string, event: Omit<LandingEvent, 'id' | 'displayOrder'>, id: string | null): Promise<LandingEvent> {
   return adminRequest(token, id ? `/api/admin/events/${encodeURIComponent(id)}` : '/api/admin/events', {
     method: id ? 'PUT' : 'POST',
@@ -890,7 +942,7 @@ export function saveAdminEvent(token: string, event: Omit<LandingEvent, 'id' | '
   })
 }
 
-export async function uploadAdminEventImage(token: string, file: File): Promise<string> {
+export async function uploadAdminContentImage(token: string, file: File): Promise<string> {
   const response = await fetch(`${apiBaseUrl}/api/admin/event-images`, {
     method: 'POST',
     headers: {
@@ -899,9 +951,9 @@ export async function uploadAdminEventImage(token: string, file: File): Promise<
     },
     body: file,
   })
-  const payload = await readApiResponse<{ id?: string; error?: string }>(response, 'Could not upload the event image.')
+  const payload = await readApiResponse<{ id?: string; error?: string }>(response, 'Could not upload the image.')
   if (!response.ok || !payload.id || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(payload.id)) {
-    throw new Error(payload.error || 'The uploaded event image was not returned.')
+    throw new Error(payload.error || 'The uploaded image was not returned.')
   }
   return `${apiBaseUrl}/api/content/event-images/${payload.id}`
 }

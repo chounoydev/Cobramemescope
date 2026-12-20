@@ -6,7 +6,7 @@ import { ADMIN_WALLET_ADDRESS, requireAdminWalletAuth, requireOwnerOrStaffWallet
 import { pool, query } from '../db.js'
 import { clearAdminChatConversation, createAdminChatMessage, getAdminChatAttachment, listAdminChatMessages } from '../services/adminChat.js'
 import { getDonorDashboard } from '../services/donorActivity.js'
-import { addStaffWallet, deleteLandingEvent, deleteStaffWallet, listLandingEvents, listStaffWallets, saveLandingEvent, saveLandingEventImage } from '../services/landingContent.js'
+import { addStaffWallet, deleteLandingEvent, deleteLandingPartnership, deleteStaffWallet, listLandingEvents, listLandingPartnerships, listStaffWallets, saveLandingEvent, saveLandingEventImage, saveLandingPartnership } from '../services/landingContent.js'
 import { saveSeasonalTheme, seasonalThemes } from '../services/siteTheme.js'
 import { awardCobraPoints, COBRA_POINTS_SUPPLY, ensureRewardsTables, getCobraPoints } from '../services/cobraPoints.js'
 import { listCobraGameConfigs } from '../services/cobraGames.js'
@@ -651,6 +651,34 @@ function normalizeLandingEvent(input) {
   return event
 }
 
+function normalizeLandingPartnership(input) {
+  const partnership = {
+    name: String(input?.name || '').trim(),
+    logoUrl: String(input?.logoUrl || '').trim(),
+    displayOrder: Number(input?.displayOrder ?? 0),
+    active: input?.active !== false,
+  }
+  if (!partnership.name || partnership.name.length > 100) {
+    throw new Error('Enter a partner name (up to 100 characters).')
+  }
+  if (!partnership.logoUrl || partnership.logoUrl.length > 2048) {
+    throw new Error('Upload a logo or provide a valid logo image URL.')
+  }
+  const uploadedImagePath = /^\/api\/content\/event-images\/[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
+  if (!uploadedImagePath.test(partnership.logoUrl)) {
+    let logoUrl
+    try { logoUrl = new URL(partnership.logoUrl) } catch { throw new Error('Logo URL must be a valid HTTPS link.') }
+    const isLocalDevelopmentUrl = logoUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(logoUrl.hostname)
+    if ((logoUrl.protocol !== 'https:' && !isLocalDevelopmentUrl) || logoUrl.username || logoUrl.password) {
+      throw new Error('Logo URL must use HTTPS and cannot contain embedded credentials.')
+    }
+  }
+  if (!Number.isSafeInteger(partnership.displayOrder) || partnership.displayOrder < 0 || partnership.displayOrder > 9999) {
+    throw new Error('Display order must be a whole number from 0 to 9,999.')
+  }
+  return partnership
+}
+
 function isSolanaWalletAddress(address) {
   try {
     const bytes = bs58.decode(address)
@@ -699,6 +727,42 @@ router.get('/events', requireOwnerOrStaffWalletAuth, async (_request, response, 
   try {
     response.set('Cache-Control', 'private, no-store')
     response.json({ events: await listLandingEvents() })
+  } catch (error) { next(error) }
+})
+
+router.get('/partnerships', requireOwnerOrStaffWalletAuth, async (_request, response, next) => {
+  try {
+    response.set('Cache-Control', 'private, no-store')
+    response.json({ partnerships: await listLandingPartnerships(true) })
+  } catch (error) { next(error) }
+})
+
+router.post('/partnerships', requireOwnerOrStaffWalletAuth, async (request, response, next) => {
+  try {
+    response.status(201).json(await saveLandingPartnership(normalizeLandingPartnership(request.body)))
+  } catch (error) {
+    if (error instanceof Error && !error.code) return response.status(400).json({ error: error.message })
+    next(error)
+  }
+})
+
+router.put('/partnerships/:id', requireOwnerOrStaffWalletAuth, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.status(400).json({ error: 'Invalid partnership id.' })
+  try {
+    const partnership = await saveLandingPartnership(normalizeLandingPartnership(request.body), request.params.id)
+    if (!partnership) return response.status(404).json({ error: 'Partnership not found.' })
+    response.json(partnership)
+  } catch (error) {
+    if (error instanceof Error && !error.code) return response.status(400).json({ error: error.message })
+    next(error)
+  }
+})
+
+router.delete('/partnerships/:id', requireOwnerOrStaffWalletAuth, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.status(400).json({ error: 'Invalid partnership id.' })
+  try {
+    if (!await deleteLandingPartnership(request.params.id)) return response.status(404).json({ error: 'Partnership not found.' })
+    response.status(204).end()
   } catch (error) { next(error) }
 })
 

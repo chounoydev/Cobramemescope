@@ -5,12 +5,14 @@ import {
   awardAdminPoints,
   approveAdminPaidPromotion,
   banAdminUser,
+  deleteAdminPartnership,
   deleteLandingEvent,
   deleteStaffWallet,
   fetchAdminEvents,
   fetchAdminInviteLeaderboard,
   fetchAdminHolderRewardsConfig,
   fetchAdminHolderRewardClaims,
+  fetchAdminPartnerships,
   fetchAdminPointAwards,
   fetchAdminPaidPromotions,
   fetchAdminStaff,
@@ -23,15 +25,17 @@ import {
   fetchAdminRewardSubmissions,
   decideAdminRewardSubmission,
   saveAdminEvent,
+  saveAdminPartnership,
   saveAdminHolderRewardsConfig,
   updateAdminHolderRewardClaim,
   saveAdminSiteTheme,
   unbanAdminUser,
-  uploadAdminEventImage,
+  uploadAdminContentImage,
   type AdminUser,
   type AdminPointAward,
   type AdminInviteLeader,
   type LandingEvent,
+  type LandingPartnership,
   type SeasonalTheme,
   type CobraTask,
   type StaffWallet,
@@ -41,10 +45,14 @@ import {
 } from '../lib/api'
 
 const props = defineProps<{ token: string; role: 'owner' | 'staff' }>()
-const emit = defineEmits<{ 'theme-updated': [theme: SeasonalTheme] }>()
-type AdminContentSection = 'events' | 'appearance' | 'staff' | 'invites' | 'users' | 'rewards' | 'promotions' | 'holder-rewards'
+const emit = defineEmits<{
+  'theme-updated': [theme: SeasonalTheme]
+  'partnerships-updated': []
+}>()
+type AdminContentSection = 'events' | 'partnerships' | 'appearance' | 'staff' | 'invites' | 'users' | 'rewards' | 'promotions' | 'holder-rewards'
 
 const events = ref<LandingEvent[]>([])
+const partnerships = ref<LandingPartnership[]>([])
 const staff = ref<StaffWallet[]>([])
 const users = ref<AdminUser[]>([])
 const paidPromotions = ref<AdminPaidPromotion[]>([])
@@ -64,6 +72,15 @@ const themeNotice = ref('')
 const staffWallet = ref('')
 const imageInput = ref<HTMLInputElement | null>(null)
 const imageUploading = ref(false)
+const partnershipImageInput = ref<HTMLInputElement | null>(null)
+const partnershipImageUploading = ref(false)
+const partnershipsLoading = ref(false)
+const partnershipsSaving = ref(false)
+const partnershipsLoaded = ref(false)
+const partnershipsError = ref('')
+const partnershipsNotice = ref('')
+const editingPartnershipId = ref<string | null>(null)
+const partnershipForm = reactive({ name: '', logoUrl: '', displayOrder: 0, active: true })
 const userSearch = ref('')
 const userOffset = ref(0)
 const userTotal = ref(0)
@@ -170,7 +187,7 @@ async function uploadEventImage(event: Event) {
   notice.value = ''
   imageUploading.value = true
   try {
-    eventForm.imageUrl = await uploadAdminEventImage(props.token, file)
+    eventForm.imageUrl = await uploadAdminContentImage(props.token, file)
     notice.value = 'Photo uploaded. Publish the event to show it to visitors.'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not upload the event photo.'
@@ -358,6 +375,126 @@ async function removeEvent(event: LandingEvent) {
     notice.value = 'Event deleted.'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not delete the event.'
+  }
+}
+
+async function loadPartnerships() {
+  if (partnershipsLoading.value) return
+  if (!databaseReady.value) {
+    partnershipsError.value = 'The database is required to manage homepage partnerships.'
+    return
+  }
+  partnershipsLoading.value = true
+  partnershipsError.value = ''
+  try {
+    partnerships.value = await fetchAdminPartnerships(props.token)
+    partnershipsLoaded.value = true
+  } catch (cause) {
+    partnershipsError.value = cause instanceof Error ? cause.message : 'Could not load partnerships.'
+  } finally {
+    partnershipsLoading.value = false
+  }
+}
+
+function openPartnershipsSection() {
+  activeSection.value = 'partnerships'
+  partnershipsNotice.value = ''
+  if (!partnershipsLoaded.value) void loadPartnerships()
+}
+
+function clearPartnershipForm() {
+  editingPartnershipId.value = null
+  Object.assign(partnershipForm, {
+    name: '',
+    logoUrl: '',
+    displayOrder: partnerships.value.reduce((maximum, partnership) => Math.max(maximum, partnership.displayOrder), -1) + 1,
+    active: true,
+  })
+}
+
+function editPartnership(partnership: LandingPartnership) {
+  if (partnershipImageUploading.value || partnershipsSaving.value) return
+  editingPartnershipId.value = partnership.id
+  Object.assign(partnershipForm, partnership)
+  partnershipsError.value = ''
+  partnershipsNotice.value = ''
+  document.querySelector('.admin-partnership-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function uploadPartnershipLogo(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+    partnershipsError.value = 'Choose a JPEG, PNG, WebP, or GIF logo.'
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    partnershipsError.value = 'Choose a logo smaller than 5 MB.'
+    return
+  }
+
+  partnershipsError.value = ''
+  partnershipsNotice.value = ''
+  partnershipImageUploading.value = true
+  try {
+    partnershipForm.logoUrl = await uploadAdminContentImage(props.token, file)
+    partnershipsNotice.value = 'Logo uploaded. Save the partnership to publish it.'
+  } catch (cause) {
+    partnershipsError.value = cause instanceof Error ? cause.message : 'Could not upload the partner logo.'
+  } finally {
+    partnershipImageUploading.value = false
+  }
+}
+
+async function savePartnership() {
+  if (!databaseReady.value || partnershipImageUploading.value || partnershipsSaving.value) return
+  if (!partnershipForm.name.trim() || !partnershipForm.logoUrl.trim()) {
+    partnershipsError.value = 'Enter a partner name and upload a logo.'
+    return
+  }
+  partnershipsError.value = ''
+  partnershipsNotice.value = ''
+  partnershipsSaving.value = true
+  try {
+    const saved = await saveAdminPartnership(props.token, {
+      ...partnershipForm,
+      name: partnershipForm.name.trim(),
+      logoUrl: partnershipForm.logoUrl.trim(),
+      displayOrder: Number(partnershipForm.displayOrder),
+    }, editingPartnershipId.value)
+    const index = partnerships.value.findIndex((partnership) => partnership.id === saved.id)
+    if (index < 0) partnerships.value.push(saved)
+    else partnerships.value[index] = saved
+    partnerships.value.sort((left, right) => left.displayOrder - right.displayOrder || left.id.localeCompare(right.id))
+    partnershipsLoaded.value = true
+    clearPartnershipForm()
+    partnershipsNotice.value = 'Partnership saved and the homepage carousel updated.'
+    emit('partnerships-updated')
+  } catch (cause) {
+    partnershipsError.value = cause instanceof Error ? cause.message : 'Could not save the partnership.'
+  } finally {
+    partnershipsSaving.value = false
+  }
+}
+
+async function removePartnership(partnership: LandingPartnership) {
+  if (!databaseReady.value || partnershipsSaving.value) return
+  if (!window.confirm(`Remove ${partnership.name} from the homepage partnership carousel?`)) return
+  partnershipsError.value = ''
+  partnershipsNotice.value = ''
+  partnershipsSaving.value = true
+  try {
+    await deleteAdminPartnership(props.token, partnership.id)
+    partnerships.value = partnerships.value.filter((item) => item.id !== partnership.id)
+    if (editingPartnershipId.value === partnership.id) clearPartnershipForm()
+    partnershipsNotice.value = 'Partnership removed from the homepage.'
+    emit('partnerships-updated')
+  } catch (cause) {
+    partnershipsError.value = cause instanceof Error ? cause.message : 'Could not remove the partnership.'
+  } finally {
+    partnershipsSaving.value = false
   }
 }
 
@@ -743,6 +880,7 @@ onUnmounted(() => {
         <button v-if="role === 'owner'" type="button" :class="{ active: activeSection === 'holder-rewards' }" :aria-current="activeSection === 'holder-rewards' ? 'page' : undefined" @click="openHolderRewardsSection"><span>06</span> Holder rewards</button>
         <button type="button" :class="{ active: activeSection === 'rewards' }" :aria-current="activeSection === 'rewards' ? 'page' : undefined" @click="openRewardsSection"><span>07</span> SHIBA RUG CHECKER points</button>
         <button type="button" :class="{ active: activeSection === 'promotions' }" :aria-current="activeSection === 'promotions' ? 'page' : undefined" @click="openPromotionSection"><span>08</span> Paid token promotions</button>
+        <button type="button" :class="{ active: activeSection === 'partnerships' }" :aria-current="activeSection === 'partnerships' ? 'page' : undefined" @click="openPartnershipsSection"><span>09</span> Partnership carousel</button>
       </nav>
 
       <section v-if="activeSection === 'holder-rewards' && role === 'owner'" class="admin-theme-panel" aria-labelledby="admin-holder-rewards-title">
@@ -945,6 +1083,56 @@ onUnmounted(() => {
         </form>
       </section>
 
+      <section v-if="activeSection === 'partnerships'" class="admin-partnership-panel" aria-labelledby="admin-partnerships-title">
+        <div class="admin-section-head">
+          <div><span>PUBLIC HOMEPAGE · LOGO SLIDER</span><h2 id="admin-partnerships-title">Partners &amp; investors <small>{{ partnerships.length }}</small></h2></div>
+          <div class="admin-partnership-head-actions">
+            <button type="button" class="admin-cancel" :disabled="partnershipsLoading || partnershipsSaving" @click="loadPartnerships">{{ partnershipsLoading ? 'LOADING…' : 'REFRESH' }}</button>
+            <button type="button" class="admin-primary" :disabled="!databaseReady || partnershipImageUploading || partnershipsSaving" @click="clearPartnershipForm">+ ADD PARTNER</button>
+          </div>
+        </div>
+        <p class="admin-staff-note">Upload each partner or investor logo and set its display order. Active logos slide across the public homepage; only the logo is shown, and disabled entries stay saved in this dashboard.</p>
+        <p v-if="partnershipsError" class="admin-message admin-error" role="alert">{{ partnershipsError }}</p>
+        <p v-else-if="partnershipsNotice" class="admin-message admin-notice" role="status">{{ partnershipsNotice }}</p>
+        <div class="admin-partnership-layout">
+          <section class="admin-partnership-list" aria-label="Saved partners and investors">
+            <div v-if="partnershipsLoading && !partnerships.length" class="admin-empty" role="status">Loading partnerships…</div>
+            <article v-for="partnership in partnerships" :key="partnership.id" class="admin-partnership-row" :class="{ inactive: !partnership.active }">
+              <img :src="partnership.logoUrl" :alt="`${partnership.name} logo`" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
+              <div class="admin-partnership-copy">
+                <strong>{{ partnership.name }}</strong>
+                <small>ORDER {{ partnership.displayOrder }} · {{ partnership.active ? 'LIVE ON HOMEPAGE' : 'HIDDEN' }}</small>
+              </div>
+              <div class="admin-row-actions">
+                <button type="button" :disabled="partnershipImageUploading || partnershipsSaving" :aria-label="`Edit ${partnership.name}`" @click="editPartnership(partnership)">EDIT</button>
+                <button type="button" class="admin-delete" :disabled="partnershipImageUploading || partnershipsSaving" :aria-label="`Remove ${partnership.name}`" @click="removePartnership(partnership)">DELETE</button>
+              </div>
+            </article>
+            <div v-if="!partnershipsLoading && !partnerships.length" class="admin-empty">No partners or investors added yet. Add the first logo to start the homepage slider.</div>
+          </section>
+
+          <form class="admin-event-form admin-partnership-form" @submit.prevent="savePartnership">
+            <div class="admin-section-head">
+              <div><span>{{ editingPartnershipId ? 'UPDATE HOMEPAGE LOGO' : 'ADD TO PARTNER SLIDER' }}</span><h2>{{ editingPartnershipId ? 'Edit partnership' : 'New partnership' }}</h2></div>
+              <button v-if="editingPartnershipId" type="button" class="admin-cancel" @click="clearPartnershipForm">CANCEL</button>
+            </div>
+            <label>Partner or investor name<input v-model="partnershipForm.name" maxlength="100" required placeholder="Organization name" /></label>
+            <label>Display order <small>Lower numbers appear first in the sliding row.</small><input v-model.number="partnershipForm.displayOrder" type="number" min="0" max="9999" step="1" required /></label>
+            <div class="admin-image-picker">
+              <span class="admin-image-label">Logo image <small>JPEG, PNG, WebP, or GIF · up to 5 MB.</small></span>
+              <input ref="partnershipImageInput" class="admin-image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Choose a partner logo from your device" :disabled="!databaseReady || partnershipImageUploading" @change="uploadPartnershipLogo" />
+              <button type="button" class="admin-image-choose" :disabled="!databaseReady || partnershipImageUploading" @click="partnershipImageInput?.click()">{{ partnershipImageUploading ? 'UPLOADING LOGO…' : partnershipForm.logoUrl ? 'CHANGE LOGO' : 'UPLOAD LOGO' }}</button>
+              <img v-if="partnershipForm.logoUrl" class="admin-partnership-preview" :src="partnershipForm.logoUrl" alt="Partner logo preview" />
+              <button v-if="partnershipForm.logoUrl" type="button" class="admin-image-remove" :disabled="partnershipImageUploading" @click="partnershipForm.logoUrl = ''">REMOVE LOGO</button>
+            </div>
+            <label class="admin-partnership-toggle"><input v-model="partnershipForm.active" type="checkbox" :disabled="!databaseReady || partnershipsSaving" /> Show this logo on the public homepage</label>
+            <button type="submit" class="admin-primary admin-save" :disabled="!databaseReady || partnershipImageUploading || partnershipsSaving">
+              {{ !databaseReady ? 'DATABASE REQUIRED' : partnershipImageUploading ? 'UPLOADING LOGO…' : partnershipsSaving ? 'SAVING…' : editingPartnershipId ? 'SAVE CHANGES' : 'PUBLISH PARTNERSHIP' }}
+            </button>
+          </form>
+        </div>
+      </section>
+
       <section v-if="role === 'owner' && activeSection === 'appearance'" class="admin-theme-panel" aria-labelledby="admin-theme-title">
         <div class="admin-section-head">
           <div><span>PUBLIC SITE · ALL VISITORS</span><h2 id="admin-theme-title">Seasonal background</h2></div>
@@ -1121,6 +1309,22 @@ onUnmounted(() => {
 .admin-image-choose:hover,.admin-image-remove:hover { border-color: #9aa782; }
 .admin-image-choose:disabled,.admin-image-remove:disabled { cursor: not-allowed; opacity: .6; }
 .admin-image-preview { width: 100%; max-height: 240px; border: 1px solid #dce0d7; background: #f2f4ef; object-fit: contain; }
+.admin-partnership-panel { margin-top: 18px; border: 1px solid #dce0d7; background: #fff; }
+.admin-partnership-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.admin-partnership-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .8fr); align-items: start; gap: 14px; padding: 14px; }
+.admin-partnership-list { min-width: 0; border: 1px solid #e1e5dc; background: #fbfcf9; }
+.admin-partnership-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 11px; border-bottom: 1px solid #e8ebe4; }
+.admin-partnership-row:last-child { border-bottom: 0; }
+.admin-partnership-row > img { width: 72px; height: 54px; padding: 6px; border: 1px solid #e4e9df; background: #fff; object-fit: contain; }
+.admin-partnership-row.inactive { opacity: .68; }
+.admin-partnership-copy { display: grid; min-width: 0; gap: 4px; }
+.admin-partnership-copy > strong { overflow: hidden; color: #30382e; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-partnership-copy > small { color: #81897d; font: 7px 'DM Mono', monospace; }
+.admin-partnership-form { min-width: 0; }
+.admin-event-form > label.admin-partnership-toggle { display: flex; align-items: center; gap: 8px; font: 9px 'DM Sans', sans-serif; }
+.admin-partnership-toggle input { width: 16px; height: 16px; margin: 0; accent-color: #71864f; }
+.admin-partnership-preview { width: calc(100% - 28px); max-height: 130px; justify-self: center; border: 1px solid #dce0d7; background: #f8faf6; object-fit: contain; }
+.admin-partnership-head-actions button:disabled { cursor: not-allowed; opacity: .55; }
 .admin-theme-option { display: grid; min-width: 0; min-height: 82px; grid-template-columns: 35px minmax(0, 1fr) 18px; align-items: center; gap: 10px; padding: 10px; border: 1px solid #dce0d7; background: #f8faf6; color: #30382e; text-align: left; cursor: pointer; }
 .admin-theme-option:hover { border-color: #9aa782; }
 .admin-theme-option.selected { border-color: #809443; box-shadow: inset 0 0 0 1px #809443; }
@@ -1164,6 +1368,14 @@ onUnmounted(() => {
 .admin-holder-claim-actions input { flex: 1 1 230px; min-width: 0; min-height: 30px; padding: 6px 8px; border: 1px solid #dce0d7; background: #fbfcf9; color: #313a2f; font: 9px 'DM Sans', sans-serif; }
 .admin-holder-claim-actions .admin-holder-claim-success { border-color: #d3dfc4; background: #f2f7e9; color: #526943; }
 .admin-holder-claim-actions .admin-holder-claim-reject { border-color: #e3c2bd; color: #9b473d; }
+@media (max-width: 760px) {
+  .admin-partnership-layout { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+  .admin-partnership-row { grid-template-columns: 58px minmax(0, 1fr); }
+  .admin-partnership-row > img { width: 58px; height: 48px; }
+  .admin-partnership-row .admin-row-actions { grid-column: 2; }
+  .admin-partnership-head-actions { width: 100%; }
+  .admin-partnership-head-actions button { flex: 1; }
+}
 @media (max-width: 540px) {
   .admin-holder-claims > .admin-section-head { align-items: flex-start; flex-direction: column; }
   .admin-holder-claims > .admin-section-head .admin-primary { width: 100%; }
