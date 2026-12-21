@@ -954,8 +954,11 @@ async function updateTrendingCoins(limit) {
     }
   }
 
-  const candidates = [...candidatesByToken.values()].sort((left, right) =>
-    (right.qualityScore ?? -1) - (left.qualityScore ?? -1) || (right.momentumScore ?? -1) - (left.momentumScore ?? -1))
+  const candidates = [...candidatesByToken.values()]
+    .filter(shouldRetainMemecoin)
+    .sort((left, right) =>
+      (right.qualityScore ?? -1) - (left.qualityScore ?? -1)
+      || (right.momentumScore ?? -1) - (left.momentumScore ?? -1))
   const coins = await reviewCandidates(candidates, limit, false)
   cachedCoins = coins
   cachedAt = Date.now()

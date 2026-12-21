@@ -219,7 +219,7 @@ let siteThemeLoadErrorLogged = false
 const trendingFeedCacheStorageKey = 'memescope-trending-feed-cache-v1'
 const newPairsFeedCacheStorageKey = 'memescope-new-pairs-feed-cache-v1'
 const pumpUpSnapshotStorageKey = 'memescope-pump-up-daily-snapshot-v1'
-const pumpUpRefreshIntervalMs = 24 * 60 * 60 * 1000
+const pumpUpRefreshIntervalMs = 5 * 60 * 60 * 1000
 const trendingFeedCacheMaxAgeMs = 6 * 60 * 60 * 1000
 const trendingWatchlistStorageKey = 'memescope-trending-watchlist'
 const explicitTrendingWatchlistMigrationKey = 'memescope-explicit-trending-watchlist-v1'
@@ -342,10 +342,10 @@ function readPumpUpSnapshot(): PumpUpSnapshot | null {
     if (!saved || typeof saved.updatedAt !== 'string' || !Array.isArray(saved.coins)) return null
     const updatedAt = new Date(saved.updatedAt)
     if (!Number.isFinite(updatedAt.getTime())) return null
-    const coins = saved.coins.filter(isTrendingMemecoin).map(normalizeTrackedListing).slice(0, 10)
+    const coins = findTopPumpCoins(saved.coins.filter(isTrendingMemecoin).map(normalizeTrackedListing))
     return { updatedAt: updatedAt.toISOString(), coins, dismissed: saved.dismissed === true }
   } catch (error) {
-    console.warn('Could not read the daily pump-up snapshot:', error)
+    console.warn('Could not read the pump-up snapshot:', error)
     return null
   }
 }
@@ -865,13 +865,18 @@ function findTopPumpCoins(coins: TrendingMemecoin[]) {
       && coin.change24h > 0
       && coin.risk.level !== 'danger'
       && coin.risk.level !== 'critical'
-      && (coin.marketCapUsd == null || coin.marketCapUsd >= 20_000))
+      && coin.qualityScore !== null
+      && coin.qualityScore !== undefined
+      && coin.qualityScore >= 50
+      && coin.marketCapUsd !== null
+      && coin.marketCapUsd !== undefined
+      && coin.marketCapUsd >= 20_000)
     .sort((a, b) => (b.change24h ?? 0) - (a.change24h ?? 0))
     .slice(0, 10)
 }
-const topPumpCoins = computed(() => trendingLoaded.value || newPairsLoaded.value
-  ? findTopPumpCoins(allLaunchCoins.value)
-  : pumpUpSnapshot.value?.coins ?? [])
+const topPumpCoins = computed(() => pumpUpSnapshot.value
+  ? pumpUpSnapshot.value.coins
+  : trendingLoaded.value || newPairsLoaded.value ? findTopPumpCoins(allLaunchCoins.value) : [])
 const isPumpUpSnapshotDue = computed(() => !pumpUpSnapshot.value
   || notificationNow.value - Date.parse(pumpUpSnapshot.value.updatedAt) >= pumpUpRefreshIntervalMs)
 
@@ -891,7 +896,7 @@ function dismissPumpUpPanel() {
 }
 
 let pumpUpRefreshInProgress = false
-async function refreshDailyPumpGainers() {
+async function refreshPumpGainers() {
   if (pumpUpRefreshInProgress || !isPumpUpSnapshotDue.value) return
   pumpUpRefreshInProgress = true
   try {
@@ -1093,7 +1098,7 @@ function refreshCurrentMarketFeed() {
 function handleMarketVisibilityChange() {
   if (document.visibilityState !== 'visible') return
   if (isPumpUpSnapshotDue.value) {
-    void refreshDailyPumpGainers()
+    void refreshPumpGainers()
     return
   }
   if (trendingMode.value === 'new') {
@@ -1899,8 +1904,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.23.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.23.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.24.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.24.apk'
   link.rel = 'noopener'
   document.body.appendChild(link)
   link.click()
@@ -1946,7 +1951,7 @@ onMounted(() => {
     if (document.visibilityState === 'visible' && trendingMode.value !== 'new') void loadNewPairs()
   }, marketDataRefreshIntervalMs)
   pumpUpRefreshTimer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') void refreshDailyPumpGainers()
+    if (document.visibilityState === 'visible') void refreshPumpGainers()
   }, 60_000)
   siteThemeTimer = window.setInterval(() => { void loadSiteTheme() }, 15_000)
 
@@ -2190,7 +2195,6 @@ onUnmounted(() => {
           </div>
           <DonateButton @transaction="recordDonationNotification" @transaction-failed="recordDonationFailure" />
           <WalletButton @wallet-session="handleWalletSession" @wallet-signed-out="handleWalletSignedOut" @wallet-banned="handleWalletBanned" @account-deleted="handleAccountDeleted" />
-          <AssistantChat class="topbar-launcher" :scan-context="assistantScanContext" :auth-token="walletSession?.token || ''" />
         </div>
       </header>
 
@@ -2499,8 +2503,8 @@ onUnmounted(() => {
             <a
               v-else-if="!isPwaInstalled && isAndroidDevice"
               class="mobile-install-button"
-              href="/downloads/SHIBA-RUG-CHECKER-v1.23.apk"
-              download="SHIBA-RUG-CHECKER-v1.23.apk"
+              href="/downloads/SHIBA-RUG-CHECKER-v1.24.apk"
+              download="SHIBA-RUG-CHECKER-v1.24.apk"
               rel="noopener"
               aria-label="Download SHIBA RUG CHECKER APK"
             >
@@ -2625,7 +2629,10 @@ onUnmounted(() => {
                   <h2 id="pump-up-title">Top 10 Memecoins <em>– 24H Gainers</em></h2>
                   <p>Biggest 24-hour gains across detected memecoins</p>
                 </div>
-                <strong class="pump-up-badge">PUMP UP 🚀</strong>
+                <div class="pump-up-header-actions">
+                  <strong class="pump-up-badge">PUMP UP 🚀</strong>
+                  <button class="pump-up-close" type="button" aria-label="Close Pump Up gainers panel" title="Hide until the next 5-hour update" @click="dismissPumpUpPanel">×</button>
+                </div>
               </header>
               <div v-if="topPumpCoins.length" class="pump-up-grid">
                 <div v-for="(coin, index) in topPumpCoins" :key="`${coin.chainId}:${coin.address}`" class="pump-up-card">
@@ -2638,11 +2645,11 @@ onUnmounted(() => {
                   <strong class="pump-up-change">▲ {{ coin.change24h?.toFixed(2) }}%</strong>
                 </div>
               </div>
-              <p v-else class="pump-up-empty">No qualifying 24-hour gainers were detected in this update. We’ll check again at the next daily refresh.</p>
+              <p v-else class="pump-up-empty">No qualifying 24-hour gainers were detected in this update. We’ll check again in 5 hours.</p>
               <footer class="pump-up-footer">
                 <span>Memecoin market is heating up! 🔥</span>
-                <small>24H gains · Updated {{ marketFeedUpdatedAt ? marketFeedUpdatedAt.toLocaleTimeString() : '—' }}</small>
-                <button class="pump-up-close" type="button" aria-label="Close Pump Up gainers panel" title="Hide until the next daily update" @click="dismissPumpUpPanel">× <span>Close</span></button>
+                <small>24H gains · Updated every 5 hours</small>
+                <button class="pump-up-close" type="button" aria-label="Close Pump Up gainers panel" title="Hide until the next 5-hour update" @click="dismissPumpUpPanel">× <span>Close</span></button>
               </footer>
             </section>
           </div>
@@ -2747,6 +2754,7 @@ onUnmounted(() => {
     </main>
     <MarketCoinDetail :coin="selectedMarketCoin" @close="selectedMarketCoin = null" @scan="scanTrendingCoin" />
     <CoinMarketDetail :coin="selectedListedCoin" @close="selectedListedCoin = null" />
+    <AssistantChat :auth-token="walletSession?.token || ''" />
   </div>
 
   <div

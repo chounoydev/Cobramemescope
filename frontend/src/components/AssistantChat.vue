@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ImagePlus, Link2, MessageCircle, Send, ShieldCheck, Sparkles, X } from '@lucide/vue'
 import { communityChatAttachmentUrl, deleteCommunityChatMessage, editCommunityChatMessage, fetchCommunityChatMessages, publicProfileAvatarUrl, sendCommunityChatMessage, uploadCommunityChatImage, type AdminChatMessage } from '../lib/api'
 import { makeProfileAvatar } from '../lib/profileAvatar'
 
 const props = defineProps<{ authToken: string }>()
 const isOpen = ref(false)
+const isDraggingLauncher = ref(false)
 const draft = ref('')
 const loading = ref(true)
 const sending = ref(false)
@@ -19,9 +20,114 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const editingId = ref('')
 const editingText = ref('')
 const clearedAt = ref(localStorage.getItem('cobra-community-cleared-at') || '')
+const launcherPositionStorageKey = 'cobra-community-chat-launcher-position-v1'
+const launcherElement = ref<HTMLDivElement | null>(null)
 
-function openCommunityChat() {
+type LauncherPosition = { x: number; y: number }
+
+function readLauncherPosition(): LauncherPosition | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(launcherPositionStorageKey) || 'null') as Partial<LauncherPosition> | null
+    return saved && typeof saved.x === 'number' && Number.isFinite(saved.x)
+      && typeof saved.y === 'number' && Number.isFinite(saved.y)
+      ? { x: saved.x, y: saved.y }
+      : null
+  } catch (error) {
+    console.warn('Could not read the saved community-chat position:', error)
+    return null
+  }
+}
+
+const launcherPosition = ref<LauncherPosition | null>(readLauncherPosition())
+const launcherStyle = computed(() => !isOpen.value && launcherPosition.value
+  ? {
+      left: `${launcherPosition.value.x}px`,
+      top: `${launcherPosition.value.y}px`,
+      right: 'auto',
+      bottom: 'auto',
+    }
+  : undefined)
+
+type LauncherDrag = {
+  pointerId: number
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+  moved: boolean
+}
+
+let launcherDrag: LauncherDrag | null = null
+let suppressLauncherClick = false
+
+function clampLauncherPosition(x: number, y: number): LauncherPosition {
+  const element = launcherElement.value
+  const bounds = element?.getBoundingClientRect()
+  if (!bounds) return { x, y }
+  const mobileNavigationInset = window.matchMedia('(max-width: 900px), (pointer: coarse), (max-height: 500px)').matches
+    ? 104
+    : 12
+  return {
+    x: Math.round(Math.max(12, Math.min(x, window.innerWidth - bounds.width - 12))),
+    y: Math.round(Math.max(12, Math.min(y, window.innerHeight - bounds.height - mobileNavigationInset))),
+  }
+}
+
+function saveLauncherPosition(position: LauncherPosition) {
+  try {
+    localStorage.setItem(launcherPositionStorageKey, JSON.stringify(position))
+  } catch (error) {
+    console.warn('Could not save the community-chat position:', error)
+  }
+}
+
+function handleLauncherPointerDown(event: PointerEvent) {
+  if (event.button !== 0 || !launcherElement.value) return
+  const bounds = launcherElement.value.getBoundingClientRect()
+  launcherDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    originX: bounds.left,
+    originY: bounds.top,
+    moved: false,
+  }
+  ;(event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId)
+}
+
+function handleLauncherPointerMove(event: PointerEvent) {
+  if (!launcherDrag || launcherDrag.pointerId !== event.pointerId) return
+  const deltaX = event.clientX - launcherDrag.startX
+  const deltaY = event.clientY - launcherDrag.startY
+  if (!launcherDrag.moved && Math.hypot(deltaX, deltaY) < 6) return
+  launcherDrag.moved = true
+  isDraggingLauncher.value = true
+  launcherPosition.value = clampLauncherPosition(launcherDrag.originX + deltaX, launcherDrag.originY + deltaY)
+}
+
+function finishLauncherDrag(event: PointerEvent) {
+  if (!launcherDrag || launcherDrag.pointerId !== event.pointerId) return
+  const moved = launcherDrag.moved
+  launcherDrag = null
+  isDraggingLauncher.value = false
+  if (!moved || !launcherPosition.value) return
+  saveLauncherPosition(launcherPosition.value)
+  suppressLauncherClick = true
+  window.setTimeout(() => { suppressLauncherClick = false }, 0)
+}
+
+function handleLauncherClick() {
+  if (suppressLauncherClick) {
+    suppressLauncherClick = false
+    return
+  }
   isOpen.value = true
+}
+
+function handleLauncherViewportResize() {
+  if (!launcherPosition.value) return
+  launcherPosition.value = clampLauncherPosition(launcherPosition.value.x, launcherPosition.value.y)
+  saveLauncherPosition(launcherPosition.value)
 }
 
 function currentIdentityKey() {
@@ -158,24 +264,31 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  if (launcherPosition.value) handleLauncherViewportResize()
+  window.addEventListener('resize', handleLauncherViewportResize)
   void loadMessages()
   refreshTimer = window.setInterval(() => void loadMessages(), 5000)
 })
 
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer)
+  window.removeEventListener('resize', handleLauncherViewportResize)
 })
 </script>
 
 <template>
-  <div class="community-chat" :class="{ 'chat-open': isOpen }">
+  <div ref="launcherElement" class="community-chat" :class="{ 'chat-open': isOpen, 'launcher-dragging': isDraggingLauncher }" :style="launcherStyle">
     <button
       v-if="!isOpen"
       class="community-launcher"
       type="button"
       :aria-expanded="isOpen"
-      aria-label="Open public community chat"
-      @click="openCommunityChat"
+      aria-label="Open public community chat. Drag to move this button."
+      @pointerdown="handleLauncherPointerDown"
+      @pointermove="handleLauncherPointerMove"
+      @pointerup="finishLauncherDrag"
+      @pointercancel="finishLauncherDrag"
+      @click="handleLauncherClick"
     >
       <MessageCircle :size="19" />
       <span>Community Chat</span>
@@ -257,10 +370,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .community-chat { position: fixed; z-index: 1200; right: max(22px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; justify-items: end; font-family: 'DM Sans', sans-serif; }
-.community-chat.topbar-launcher:not(.chat-open) { position: relative; z-index: auto; inset: auto; display: flex; justify-items: initial; }
-.community-launcher { position: relative; display: inline-flex; min-height: 48px; align-items: center; gap: 9px; padding: 0 17px; border: 1px solid #8bffbe; border-radius: 999px; background: #7af7b3; color: #06211a; box-shadow: 0 8px 28px rgb(0 0 0 / 34%); font: 800 13px 'DM Sans', sans-serif; cursor: pointer; }
-.topbar-launcher:not(.chat-open) .community-launcher { width: 42px; height: 42px; min-height: 42px; justify-content: center; padding: 0; border: 1px solid rgba(169,186,189,.2); border-radius: 10px; background: #102124; color: #cfe7d7; box-shadow: none; }
-.topbar-launcher:not(.chat-open) .community-launcher span,.topbar-launcher:not(.chat-open) .community-launcher i { display: none; }
+.community-launcher { position: relative; display: inline-flex; min-height: 48px; align-items: center; gap: 9px; padding: 0 17px; border: 1px solid #8bffbe; border-radius: 999px; background: #7af7b3; color: #06211a; box-shadow: 0 8px 28px rgb(0 0 0 / 34%); font: 800 13px 'DM Sans', sans-serif; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.community-chat.launcher-dragging .community-launcher { cursor: grabbing; }
 .community-launcher i { position: absolute; right: 3px; top: 3px; width: 8px; height: 8px; border: 2px solid #06211a; border-radius: 50%; background: #25dd80; }
 .community-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; width: min(390px, calc(100vw - 32px)); height: min(570px, calc(100dvh - 100px)); overflow: hidden; border: 1px solid rgba(122,247,179,.28); border-radius: 18px; background: #071b20; color: #edf4f6; box-shadow: 0 22px 72px rgb(0 0 0 / 54%); }
 .community-header { display: flex; align-items: center; gap: 11px; padding: 16px; border-bottom: 1px solid rgba(169,186,189,.16); background: linear-gradient(110deg,#102a2d,#0a1d22); }
@@ -315,8 +426,10 @@ onBeforeUnmount(() => {
 .community-gate button { min-height: 38px; padding: 0 12px; }
 .community-disclaimer, .room-error { margin: 7px 14px 8px; color: #718b8b; font-size: 9px; text-align: center; }
 .room-error { color: #ff9d9d; }
-@media (max-width: 760px) {
-  .community-chat.topbar-launcher:not(.chat-open) { position: relative !important; inset: auto !important; right: auto !important; bottom: auto !important; left: auto !important; z-index: auto !important; }
+@media (max-width: 900px), (pointer: coarse), (max-height: 500px) {
+  .community-chat:not(.chat-open) { right: max(12px, env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .community-launcher { width: 52px; height: 52px; min-height: 52px; justify-content: center; padding: 0; border-radius: 50%; }
+  .community-launcher span { display: none; }
   .community-chat.chat-open { position: fixed; inset: calc(var(--mobile-header-height, 64px) + max(10px, env(safe-area-inset-top))) max(10px, env(safe-area-inset-right)) calc(var(--mobile-nav-height, 137px) + 12px) max(10px, env(safe-area-inset-left)); width: auto; height: auto; align-items: end; justify-items: stretch; padding: 0; pointer-events: none; }
   .community-chat.chat-open .community-panel { width: 100%; height: 100%; max-height: 100%; margin: 0; pointer-events: auto; }
 }
