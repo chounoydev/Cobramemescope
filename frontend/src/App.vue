@@ -12,6 +12,7 @@ import CoinTable from './components/CoinTable.vue'
 import CoinMarketDetail from './components/CoinMarketDetail.vue'
 import DonateButton from './components/DonateButton.vue'
 import MarketCoinDetail from './components/MarketCoinDetail.vue'
+import PumpUpGainers from './components/PumpUpGainers.vue'
 import OwnerDonorDashboard from './components/OwnerDonorDashboard.vue'
 import ScanReport from './components/ScanReport.vue'
 import TokenLogo from './components/TokenLogo.vue'
@@ -29,6 +30,7 @@ type AdminSection = 'content' | 'donors' | 'chat'
 type WalletSession = { address: string; token: string; username?: string; authType?: string } | null
 type AndroidAppUpdate = { versionName: string; versionCode: number; downloadUrl: string }
 type MarketTimeframe = 'm5' | 'h1' | 'h6' | 'h24'
+type TrendingMode = 'all' | 'fast' | 'clear' | 'boosted' | 'new'
 type MarketFilterValue = string | number
 function isRunningInstalledApp() {
   return Capacitor.isNativePlatform()
@@ -45,6 +47,90 @@ type MarketFilterValues = {
   maxAgeDays: MarketFilterValue
   minQuality: MarketFilterValue
   risk: string
+}
+type WatchlistAlertKind = 'price' | 'liquidity' | 'risk'
+type MarketViewPreferences = {
+  searchQuery: string
+  mode: TrendingMode
+  chainId: string
+  timeframe: MarketTimeframe
+  potentialPicksOnly: boolean
+  filterDraft: MarketFilterValues
+  appliedFilters: MarketFilterValues
+}
+const marketFilterDefaults: MarketFilterValues = {
+  minMarketCap: '',
+  maxMarketCap: '',
+  minLiquidity: '',
+  minVolume: '',
+  minMove: '',
+  maxAgeDays: '',
+  minQuality: '',
+  risk: 'all',
+}
+const marketViewPreferencesStorageKey = 'memescope-market-view-preferences-v1'
+const supportedMarketTimeframes: MarketTimeframe[] = ['m5', 'h1', 'h6', 'h24']
+const supportedTrendingModes: TrendingMode[] = ['all', 'fast', 'clear', 'boosted', 'new']
+
+function isMarketTimeframe(value: unknown): value is MarketTimeframe {
+  return typeof value === 'string' && supportedMarketTimeframes.some((timeframe) => timeframe === value)
+}
+
+function isTrendingMode(value: unknown): value is TrendingMode {
+  return typeof value === 'string' && supportedTrendingModes.some((mode) => mode === value)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseMarketFilterValue(value: unknown): MarketFilterValue {
+  if (value === '') return ''
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.length <= 32 && value.trim() && Number.isFinite(Number(value))) return value
+  return ''
+}
+
+function parseMarketFilters(value: unknown): MarketFilterValues {
+  const filters = isRecord(value) ? value : {}
+  const allowedRiskFilters = ['all', 'clear', 'caution', 'danger', 'critical', 'limited']
+  return {
+    minMarketCap: parseMarketFilterValue(filters.minMarketCap),
+    maxMarketCap: parseMarketFilterValue(filters.maxMarketCap),
+    minLiquidity: parseMarketFilterValue(filters.minLiquidity),
+    minVolume: parseMarketFilterValue(filters.minVolume),
+    minMove: parseMarketFilterValue(filters.minMove),
+    maxAgeDays: parseMarketFilterValue(filters.maxAgeDays),
+    minQuality: parseMarketFilterValue(filters.minQuality),
+    risk: typeof filters.risk === 'string' && allowedRiskFilters.includes(filters.risk) ? filters.risk : 'all',
+  }
+}
+
+function readMarketViewPreferences(): MarketViewPreferences | null {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(marketViewPreferencesStorageKey) || 'null')
+    if (!isRecord(saved)) return null
+    return {
+      searchQuery: typeof saved.searchQuery === 'string' ? saved.searchQuery.slice(0, 120) : '',
+      mode: isTrendingMode(saved.mode) ? saved.mode : 'all',
+      chainId: typeof saved.chainId === 'string' && /^(all|[a-z0-9-]{1,40})$/i.test(saved.chainId) ? saved.chainId : 'all',
+      timeframe: isMarketTimeframe(saved.timeframe) ? saved.timeframe : 'm5',
+      potentialPicksOnly: saved.potentialPicksOnly === true,
+      filterDraft: parseMarketFilters(saved.filterDraft),
+      appliedFilters: parseMarketFilters(saved.appliedFilters),
+    }
+  } catch (error) {
+    console.warn('Could not read saved market view preferences:', error)
+    return null
+  }
+}
+
+function riskSeverity(level: TrendingMemecoin['risk']['level']): number | null {
+  if (level === 'clear') return 0
+  if (level === 'caution') return 1
+  if (level === 'danger') return 2
+  if (level === 'critical') return 3
+  return null
 }
 const appPagePaths: Record<AppPage, string> = {
   landing: '/',
@@ -81,7 +167,9 @@ type WatchlistPriceAlert = {
   id: string
   key: string
   name: string
-  changePercent: number
+  kind: WatchlistAlertKind
+  changePercent?: number
+  detail?: string
   watchStartedAt: string | null
   createdAt: string
   read: boolean
@@ -112,6 +200,7 @@ type FavoritePriceMonitor = {
   watchStartedAt: string
   watchStartPrice: number | null
   lastObservedPrice: number | null
+  lastAlertedPrice?: number | null
   lastAlertedAt: string | null
 }
 type InstallPromptEvent = Event & {
@@ -121,34 +210,34 @@ type InstallPromptEvent = Event & {
 
 const landingSlides = ref<LandingEvent[]>([
   {
-    id: 'default-launch-night',
-    badge: 'LIVE EVENT',
-    title: 'SHIBA RUG CHECKER Launch Night',
-    description: 'Track the newest pairs, liquidity shifts, and risk signals before the next wave hits.',
-    eventDate: 'Nov 14 · 6:30 PM',
-    cta: 'Explore market pulse',
+    id: 'default-market-tape',
+    badge: 'PRODUCT GUIDE',
+    title: 'Explore the Market Tape',
+    description: 'Browse new and active pairs, compare market data, and open a token to see more details.',
+    eventDate: 'Available now',
+    cta: 'Explore markets',
     linkUrl: '',
     imageUrl: '',
     displayOrder: 0,
   },
   {
-    id: 'default-alpha-brief',
-    badge: 'COMMUNITY DROP',
-    title: 'Solana alpha brief',
-    description: 'Fresh token screening, holder risk snapshots, and launch desk intel for active communities.',
-    eventDate: 'Nov 18 · 8:00 PM',
-    cta: 'Join the briefing',
+    id: 'default-token-review',
+    badge: 'HOW IT WORKS',
+    title: 'Review the information available',
+    description: 'Open a token review to see which contract and market checks returned data. Missing information is shown as unavailable.',
+    eventDate: 'Research tools',
+    cta: 'Analyze a token',
     linkUrl: '',
     imageUrl: '',
     displayOrder: 1,
   },
   {
-    id: 'default-contract-masterclass',
-    badge: 'RISK REPORT',
-    title: 'Contract review masterclass',
-    description: 'Learn how to read holder concentration, creator controls, and live liquidity risk at a glance.',
-    eventDate: 'Nov 21 · 4:00 PM',
-    cta: 'See the event',
+    id: 'default-watchlist',
+    badge: 'TRACKING TOOLS',
+    title: 'Keep a personal watchlist',
+    description: 'Save pairs you want to revisit and follow their market information from your watchlist.',
+    eventDate: 'Your research',
+    cta: 'View watchlist',
     linkUrl: '',
     imageUrl: '',
     displayOrder: 2,
@@ -218,7 +307,7 @@ let halloweenMessageTimer: number | undefined
 let siteThemeLoadErrorLogged = false
 const trendingFeedCacheStorageKey = 'memescope-trending-feed-cache-v1'
 const newPairsFeedCacheStorageKey = 'memescope-new-pairs-feed-cache-v1'
-const pumpUpSnapshotStorageKey = 'memescope-pump-up-daily-snapshot-v1'
+const pumpUpSnapshotStorageKey = 'memescope-pump-up-5h-snapshot-v3'
 const pumpUpRefreshIntervalMs = 5 * 60 * 60 * 1000
 const trendingFeedCacheMaxAgeMs = 6 * 60 * 60 * 1000
 const trendingWatchlistStorageKey = 'memescope-trending-watchlist'
@@ -229,6 +318,26 @@ const holderRewardNotificationsStorageKey = 'memescope-holder-reward-notificatio
 const notificationSoundStorageKey = 'memescope-notification-sound'
 const favoritePriceMonitorsStorageKey = 'memescope-favorite-price-monitors'
 const marketDataRefreshIntervalMs = 60_000
+const watchlistPriceMoveThresholdPercent = 5
+const watchlistLiquidityDropThresholdPercent = 10
+const watchlistPriceAlertCooldownMs = 15 * 60 * 1000
+const watchlistLiquidityAlertCooldownMs = 30 * 60 * 1000
+
+function saveMarketViewPreferences() {
+  try {
+    localStorage.setItem(marketViewPreferencesStorageKey, JSON.stringify({
+      searchQuery: trendingSearchQuery.value,
+      mode: trendingMode.value,
+      chainId: selectedTrendingChain.value,
+      timeframe: selectedMarketTimeframe.value,
+      potentialPicksOnly: potentialPicksOnly.value,
+      filterDraft: marketFilterDraft.value,
+      appliedFilters: appliedMarketFilters.value,
+    }))
+  } catch (error) {
+    console.warn('Could not save market view preferences:', error)
+  }
+}
 
 function isTrendingMemecoin(value: unknown): value is TrendingMemecoin {
   if (!value || typeof value !== 'object') return false
@@ -354,7 +463,7 @@ function savePumpUpSnapshot(snapshot: PumpUpSnapshot) {
   try {
     localStorage.setItem(pumpUpSnapshotStorageKey, JSON.stringify(snapshot))
   } catch (error) {
-    console.warn('Could not save the daily pump-up snapshot:', error)
+    console.warn('Could not save the pump-up snapshot:', error)
   }
 }
 
@@ -403,8 +512,33 @@ function readTrendingWatchlist(): TrendingMemecoin[] {
 
 function readWatchlistAlerts(): WatchlistPriceAlert[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(watchlistAlertsStorageKey) || '[]') as WatchlistPriceAlert[]
-    return Array.isArray(saved) ? saved.filter((alert) => alert && alert.id && alert.key && Number.isFinite(alert.changePercent)) : []
+    const saved: unknown = JSON.parse(localStorage.getItem(watchlistAlertsStorageKey) || '[]')
+    if (!Array.isArray(saved)) return []
+    return saved.flatMap((entry): WatchlistPriceAlert[] => {
+      if (!isRecord(entry)
+        || typeof entry.id !== 'string'
+        || typeof entry.key !== 'string'
+        || typeof entry.name !== 'string'
+        || typeof entry.createdAt !== 'string') return []
+      const kind: WatchlistAlertKind = entry.kind === 'liquidity' || entry.kind === 'risk' ? entry.kind : 'price'
+      const changePercent = typeof entry.changePercent === 'number' && Number.isFinite(entry.changePercent)
+        ? entry.changePercent
+        : undefined
+      const detail = typeof entry.detail === 'string' ? entry.detail.slice(0, 240) : undefined
+      if (kind === 'price' && changePercent === undefined) return []
+      if (kind !== 'price' && !detail) return []
+      return [{
+        id: entry.id,
+        key: entry.key,
+        name: entry.name,
+        kind,
+        changePercent,
+        detail,
+        watchStartedAt: typeof entry.watchStartedAt === 'string' ? entry.watchStartedAt : null,
+        createdAt: entry.createdAt,
+        read: entry.read === true,
+      }]
+    })
   } catch {
     return []
   }
@@ -534,25 +668,17 @@ const trendingLoaded = ref(cachedTrendingFeed !== null)
 const trendingUpdatedAt = ref(cachedTrendingFeed?.updatedAt ?? new Date())
 const newPairsLoading = ref(false)
 const newPairsError = ref('')
-const newPairsQualityOnly = ref(false)
+const savedMarketViewPreferences = readMarketViewPreferences()
+const potentialPicksOnly = ref(savedMarketViewPreferences?.potentialPicksOnly ?? false)
 const newPairsLoaded = ref(cachedNewPairsFeed !== null)
 const newPairsUpdatedAt = ref<Date | null>(cachedNewPairsFeed?.updatedAt ?? null)
-const trendingSearchQuery = ref('')
-const trendingMode = ref<'all' | 'fast' | 'clear' | 'boosted' | 'new'>('all')
-const selectedTrendingChain = ref('all')
-const selectedMarketTimeframe = ref<MarketTimeframe>('m5')
+const trendingSearchQuery = ref(savedMarketViewPreferences?.searchQuery ?? '')
+const trendingMode = ref<TrendingMode>(savedMarketViewPreferences?.mode ?? 'all')
+const selectedTrendingChain = ref(savedMarketViewPreferences?.chainId ?? 'all')
+const selectedMarketTimeframe = ref<MarketTimeframe>(savedMarketViewPreferences?.timeframe ?? 'm5')
 const advancedFiltersOpen = ref(false)
-const marketFilterDraft = ref<MarketFilterValues>({
-  minMarketCap: '',
-  maxMarketCap: '',
-  minLiquidity: '',
-  minVolume: '',
-  minMove: '',
-  maxAgeDays: '',
-  minQuality: '',
-  risk: 'all',
-})
-const appliedMarketFilters = ref<MarketFilterValues>({ ...marketFilterDraft.value })
+const marketFilterDraft = ref<MarketFilterValues>(savedMarketViewPreferences?.filterDraft ?? { ...marketFilterDefaults })
+const appliedMarketFilters = ref<MarketFilterValues>(savedMarketViewPreferences?.appliedFilters ?? { ...marketFilterDraft.value })
 const notificationsOpen = ref(false)
 const watchlistAlerts = ref<WatchlistPriceAlert[]>(readWatchlistAlerts())
 const donationNotifications = ref<DonationNotification[]>(readDonationNotifications())
@@ -562,6 +688,15 @@ const favoritePriceMonitors = ref<Record<string, FavoritePriceMonitor>>(readFavo
 const notificationNow = ref(Date.now())
 const pumpUpPanelDismissed = computed(() => pumpUpSnapshot.value?.dismissed ?? false)
 const pumpUpPanelVisible = computed(() => pumpUpSnapshot.value !== null && !pumpUpPanelDismissed.value)
+watch([
+  trendingSearchQuery,
+  trendingMode,
+  selectedTrendingChain,
+  selectedMarketTimeframe,
+  potentialPicksOnly,
+  marketFilterDraft,
+  appliedMarketFilters,
+], saveMarketViewPreferences, { deep: true })
 let savedMarketsRefreshInProgress = false
 const savedTrendingCoins = ref<TrendingMemecoin[]>(readTrendingWatchlist())
 const walletSession = ref<WalletSession>(null)
@@ -722,7 +857,7 @@ function resetMarketFilters() {
   }
   marketFilterDraft.value = { ...emptyFilters }
   appliedMarketFilters.value = { ...emptyFilters }
-  newPairsQualityOnly.value = false
+  potentialPicksOnly.value = false
 }
 
 function formatMarketTotal(value: number | null) {
@@ -742,7 +877,7 @@ const marketFeedStatus = computed(() => {
 })
 const activeMarketFilterCount = computed(() => Object.entries(appliedMarketFilters.value)
   .filter(([key, value]) => key === 'risk' ? value !== 'all' : value !== '')
-  .length + (trendingMode.value === 'new' && newPairsQualityOnly.value ? 1 : 0))
+  .length + (potentialPicksOnly.value ? 1 : 0))
 const activeMarketFilterLabels = computed(() => {
   const filters = appliedMarketFilters.value
   const labels = [
@@ -754,21 +889,29 @@ const activeMarketFilterLabels = computed(() => {
     filters.maxAgeDays !== '' && `Age ≤ ${filters.maxAgeDays}d`,
     filters.minQuality !== '' && `Quality ≥ ${filters.minQuality}`,
     filters.risk !== 'all' && `Risk: ${filters.risk}`,
-    trendingMode.value === 'new' && newPairsQualityOnly.value && 'Quality picks',
+    potentialPicksOnly.value && 'Potential picks',
   ]
   return labels.filter((label): label is string => Boolean(label))
 })
+function hasClearRiskReview(coin: TrendingMemecoin) {
+ return coin.risk.level === 'clear'
+   && coin.risk.flaggedCount === 0
+   && coin.risk.cautionCount === 0
+   && coin.risk.unknownCount === 0
+}
 function isMarketQualityPick(coin: TrendingMemecoin) {
+  const minimumLiquidity = coin.chainId === 'solana' ? 500 : 5_000
+  const minimumVolume = coin.chainId === 'solana' ? 25 : 1_000
   return coin.qualityScore !== null
     && coin.qualityScore !== undefined
     && coin.qualityScore >= 55
     && coin.liquidityUsd !== null
-    && coin.liquidityUsd >= 5_000
+    && coin.liquidityUsd >= minimumLiquidity
     && coin.volume24h !== null
-    && coin.volume24h >= 1_000
-    && (coin.risk.level === 'clear' || coin.risk.level === 'caution')
+    && coin.volume24h >= minimumVolume
+    && hasClearRiskReview(coin)
 }
-const newPairQualityPickCount = computed(() => newPairListingCoins.value.filter(isMarketQualityPick).length)
+const potentialPickCount = computed(() => chainFilteredTrendingCoins.value.filter(isMarketQualityPick).length)
 const discoveryBaseCoins = computed(() => {
   const search = trendingSearchQuery.value.trim().toLowerCase()
   const minMarketCap = filterNumber(appliedMarketFilters.value.minMarketCap)
@@ -779,7 +922,7 @@ const discoveryBaseCoins = computed(() => {
   const maxAgeDays = filterNumber(appliedMarketFilters.value.maxAgeDays)
   const minQuality = filterNumber(appliedMarketFilters.value.minQuality)
   return chainFilteredTrendingCoins.value.filter((coin) => {
-    if (trendingMode.value === 'new' && newPairsQualityOnly.value && !isMarketQualityPick(coin)) return false
+    if (potentialPicksOnly.value && !isMarketQualityPick(coin)) return false
     const matchesSearch = (
     !search || `${coin.name} ${coin.symbol} ${coin.address}`.toLowerCase().includes(search)
     )
@@ -804,6 +947,11 @@ const visibleTrendingCoins = computed(() => {
   return discoveryBaseCoins.value
 })
 const sortedTrendingCoins = computed(() => [...visibleTrendingCoins.value].sort((a, b) => {
+  const riskPriority = { clear: 0, caution: 1, limited: 2, danger: 3, critical: 4 }
+  if (trendingMode.value !== 'new') {
+    const riskOrder = riskPriority[a.risk.level] - riskPriority[b.risk.level]
+    if (riskOrder) return riskOrder
+  }
   const paidPromotionOrder = Number(Boolean(b.promotedVerified)) - Number(Boolean(a.promotedVerified))
   if (paidPromotionOrder) return paidPromotionOrder
   if (trendingMode.value === 'new') return (b.pairCreatedAt ?? 0) - (a.pairCreatedAt ?? 0)
@@ -858,19 +1006,35 @@ const fastGrowerCount = computed(() => !marketFeedCoins.value.length && (marketF
   ? null
   : visibleTrendingCoins.value.filter((coin) => isFastGrower(coin)).length)
 const fastGrowerTabCount = computed(() => discoveryBaseCoins.value.filter((coin) => isFastGrower(coin)).length)
+function poolAgeHours(coin: TrendingMemecoin, now: number) {
+  const createdAt = coin.pairCreatedAt
+  if (typeof createdAt === 'number' && Number.isFinite(createdAt)) {
+    const createdAtMs = createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt
+    const ageHours = (now - createdAtMs) / 3_600_000
+    return ageHours >= 0 ? ageHours : null
+  }
+  return typeof coin.ageHours === 'number' && Number.isFinite(coin.ageHours) && coin.ageHours >= 0
+    ? coin.ageHours
+    : null
+}
 function findTopPumpCoins(coins: TrendingMemecoin[]) {
+  const now = Date.now()
   return coins
-    .filter((coin) => coin.change24h !== null
+    .filter((coin) => {
+      const ageHours = poolAgeHours(coin, now)
+      return coin.change24h !== null
       && coin.change24h !== undefined
       && coin.change24h > 0
-      && coin.risk.level !== 'danger'
-      && coin.risk.level !== 'critical'
+      && ageHours !== null
+      && ageHours >= 24
+      && hasClearRiskReview(coin)
       && coin.qualityScore !== null
       && coin.qualityScore !== undefined
       && coin.qualityScore >= 50
       && coin.marketCapUsd !== null
       && coin.marketCapUsd !== undefined
-      && coin.marketCapUsd >= 20_000)
+      && coin.marketCapUsd >= 20_000
+    })
     .sort((a, b) => (b.change24h ?? 0) - (a.change24h ?? 0))
     .slice(0, 10)
 }
@@ -881,8 +1045,11 @@ const isPumpUpSnapshotDue = computed(() => !pumpUpSnapshot.value
   || notificationNow.value - Date.parse(pumpUpSnapshot.value.updatedAt) >= pumpUpRefreshIntervalMs)
 
 function updatePumpUpSnapshot() {
-  const gainers = findTopPumpCoins(allLaunchCoins.value)
-  const snapshot = { updatedAt: new Date().toISOString(), coins: gainers, dismissed: false }
+  const snapshot = {
+    updatedAt: new Date().toISOString(),
+    coins: findTopPumpCoins(allLaunchCoins.value),
+    dismissed: false,
+  }
   pumpUpSnapshot.value = snapshot
   savePumpUpSnapshot(snapshot)
   return true
@@ -913,20 +1080,27 @@ function saveFavoritePriceMonitors() {
   localStorage.setItem(favoritePriceMonitorsStorageKey, JSON.stringify(favoritePriceMonitors.value))
 }
 
-function addPriceAlert(key: string, name: string, changePercent: number, watchStartedAt: string) {
-  if (Math.abs(changePercent) < 0.1) return
+function addWatchlistSignalAlert(alert: Omit<WatchlistPriceAlert, 'id' | 'createdAt' | 'read'>) {
   watchlistAlerts.value.unshift({
-    id: `${key}:${Date.now()}`,
-    key,
-    name,
-    changePercent,
-    watchStartedAt,
+    ...alert,
+    id: `${alert.key}:${alert.kind}:${Date.now()}`,
     createdAt: new Date().toISOString(),
     read: false,
   })
   watchlistAlerts.value = watchlistAlerts.value.slice(0, 50)
   saveWatchlistAlerts()
   playWatchlistChime()
+}
+
+function addPriceAlert(key: string, name: string, changePercent: number, watchStartedAt: string, detail = 'since added') {
+  if (!Number.isFinite(changePercent) || Math.abs(changePercent) < 0.1) return
+  addWatchlistSignalAlert({ key, name, kind: 'price', changePercent, detail, watchStartedAt })
+}
+
+function watchlistAlertTitle(alert: WatchlistPriceAlert) {
+  if (alert.kind !== 'price') return alert.detail || `${alert.name} watchlist update`
+  const changePercent = alert.changePercent ?? 0
+  return `${alert.name} moved ${changePercent >= 0 ? 'up' : 'down'} ${Math.abs(changePercent).toFixed(1)}% ${alert.detail || 'since added'}`
 }
 
 function trackingDuration(startedAt: string) {
@@ -954,19 +1128,22 @@ function monitorFavoritePrices() {
     if (!coin || !Number.isFinite(coin.price) || coin.price <= 0) continue
     const existing = favoritePriceMonitors.value[id]
     if (!existing) {
-      favoritePriceMonitors.value[id] = { watchStartedAt: new Date(now).toISOString(), watchStartPrice: coin.price, lastObservedPrice: coin.price, lastAlertedAt: null }
+      favoritePriceMonitors.value[id] = { watchStartedAt: new Date(now).toISOString(), watchStartPrice: coin.price, lastObservedPrice: coin.price, lastAlertedPrice: coin.price, lastAlertedAt: null }
       monitorsChanged = true
       continue
     }
     const startPrice = existing.watchStartPrice ?? coin.price
-    const previousPrice = existing.lastObservedPrice ?? coin.price
-    const moveSinceQuote = previousPrice > 0 ? ((coin.price - previousPrice) / previousPrice) * 100 : 0
-    const lastAlertAt = existing.lastAlertedAt ? new Date(existing.lastAlertedAt).getTime() : 0
-    if (Math.abs(moveSinceQuote) >= 0.1 && now - lastAlertAt >= 30_000) {
-      addPriceAlert(`favorite:${id}`, coin.name, ((coin.price - startPrice) / startPrice) * 100, existing.watchStartedAt)
+    const lastAlertedPrice = existing.lastAlertedPrice ?? startPrice
+    const lastAlertAtValue = existing.lastAlertedAt ? Date.parse(existing.lastAlertedAt) : 0
+    const lastAlertAt = Number.isFinite(lastAlertAtValue) ? lastAlertAtValue : 0
+    const moveSinceLastAlert = lastAlertedPrice > 0 ? ((coin.price - lastAlertedPrice) / lastAlertedPrice) * 100 : 0
+    if (Math.abs(moveSinceLastAlert) >= watchlistPriceMoveThresholdPercent && now - lastAlertAt >= watchlistPriceAlertCooldownMs) {
+      addPriceAlert(`favorite:${id}`, coin.name, moveSinceLastAlert, existing.watchStartedAt || new Date(now).toISOString(), 'since the previous price alert')
+      existing.lastAlertedPrice = coin.price
       existing.lastAlertedAt = new Date(now).toISOString()
     }
     existing.watchStartPrice = startPrice
+    existing.lastAlertedPrice = existing.lastAlertedPrice ?? lastAlertedPrice
     existing.lastObservedPrice = coin.price
     favoritePriceMonitors.value[id] = existing
     monitorsChanged = true
@@ -988,6 +1165,7 @@ function toggleFavorite(id: string) {
       watchStartedAt: new Date().toISOString(),
       watchStartPrice: liveData.value && coin ? coin.price : null,
       lastObservedPrice: liveData.value && coin ? coin.price : null,
+      lastAlertedPrice: liveData.value && coin ? coin.price : null,
       lastAlertedAt: null,
     }
     saveFavoritePriceMonitors()
@@ -1135,6 +1313,19 @@ function showAnnouncement(index: number) {
 
 function nextAnnouncement() {
   showAnnouncement(currentSlide.value + 1)
+}
+
+function openAnnouncement() {
+  const announcement = currentAnnouncement.value
+  if (announcement?.id === 'default-market-tape') {
+    activePage.value = 'markets'
+  } else if (announcement?.id === 'default-token-review') {
+    goToScanner()
+  } else if (announcement?.id === 'default-watchlist') {
+    activePage.value = 'watchlist'
+  } else {
+    nextAnnouncement()
+  }
 }
 
 function previousAnnouncement() {
@@ -1370,8 +1561,11 @@ function toggleTrendingWatchlist(coin: TrendingMemecoin) {
       watchStartedAt: new Date().toISOString(),
       watchStartPriceUsd: coin.priceUsd,
       lastObservedPriceUsd: coin.priceUsd,
+      lastPriceAlertPriceUsd: coin.priceUsd,
       lastPriceAlertPercent: undefined,
       lastPriceAlertAt: undefined,
+      lastLiquidityAlertUsd: coin.liquidityUsd,
+      lastLiquidityAlertAt: undefined,
     })
     void recordSiteActivity('token_track')
   }
@@ -1396,21 +1590,65 @@ async function refreshSavedTrendingMarkets() {
       const watchStartedAt = coin.watchStartedAt || new Date().toISOString()
       const watchStartPriceUsd = coin.watchStartPriceUsd ?? priceUsd
       let lastObservedPriceUsd = coin.lastObservedPriceUsd ?? watchStartPriceUsd
+      let lastPriceAlertPriceUsd = coin.lastPriceAlertPriceUsd ?? watchStartPriceUsd ?? priceUsd
       let lastPriceAlertPercent = coin.lastPriceAlertPercent
       let lastPriceAlertAt = coin.lastPriceAlertAt
-      if (priceUsd !== null && priceUsd > 0 && watchStartPriceUsd !== null && watchStartPriceUsd > 0) {
-        const changeSinceAdded = ((priceUsd - watchStartPriceUsd) / watchStartPriceUsd) * 100
-        const moveSinceQuote = lastObservedPriceUsd && lastObservedPriceUsd > 0
-          ? ((priceUsd - lastObservedPriceUsd) / lastObservedPriceUsd) * 100
-          : 0
-        const lastAlertTime = lastPriceAlertAt ? new Date(lastPriceAlertAt).getTime() : 0
-        if (Math.abs(moveSinceQuote) >= 0.1 && Date.now() - lastAlertTime >= 30_000) {
-          addPriceAlert(`trending:${key}`, coin.name, changeSinceAdded, watchStartedAt)
-          lastPriceAlertPercent = changeSinceAdded
-          lastPriceAlertAt = new Date().toISOString()
+      const now = Date.now()
+      if (priceUsd !== null && priceUsd > 0 && lastPriceAlertPriceUsd !== null && lastPriceAlertPriceUsd > 0) {
+        const moveSinceLastAlert = ((priceUsd - lastPriceAlertPriceUsd) / lastPriceAlertPriceUsd) * 100
+        const lastAlertTimeValue = lastPriceAlertAt ? Date.parse(lastPriceAlertAt) : 0
+        const lastAlertTime = Number.isFinite(lastAlertTimeValue) ? lastAlertTimeValue : 0
+        if (Math.abs(moveSinceLastAlert) >= watchlistPriceMoveThresholdPercent && now - lastAlertTime >= watchlistPriceAlertCooldownMs) {
+          addPriceAlert(`trending:${key}`, coin.name, moveSinceLastAlert, watchStartedAt, 'since the previous price alert')
+          lastPriceAlertPriceUsd = priceUsd
+          lastPriceAlertPercent = moveSinceLastAlert
+          lastPriceAlertAt = new Date(now).toISOString()
         }
       }
       lastObservedPriceUsd = priceUsd ?? lastObservedPriceUsd
+      const currentLiquidityUsd = update.liquidityUsd ?? coin.liquidityUsd
+      let lastLiquidityAlertUsd = coin.lastLiquidityAlertUsd ?? coin.liquidityUsd ?? currentLiquidityUsd
+      let lastLiquidityAlertAt = coin.lastLiquidityAlertAt
+      if (currentLiquidityUsd !== null && currentLiquidityUsd > 0 && lastLiquidityAlertUsd !== null && lastLiquidityAlertUsd > 0) {
+        const liquidityDropPercent = ((lastLiquidityAlertUsd - currentLiquidityUsd) / lastLiquidityAlertUsd) * 100
+        const lastLiquidityAlertTimeValue = lastLiquidityAlertAt ? Date.parse(lastLiquidityAlertAt) : 0
+        const lastLiquidityAlertTime = Number.isFinite(lastLiquidityAlertTimeValue) ? lastLiquidityAlertTimeValue : 0
+        if (liquidityDropPercent >= watchlistLiquidityDropThresholdPercent && now - lastLiquidityAlertTime >= watchlistLiquidityAlertCooldownMs) {
+          addWatchlistSignalAlert({
+            key: `trending:${key}`,
+            name: coin.name,
+            kind: 'liquidity',
+            changePercent: -liquidityDropPercent,
+            detail: `${coin.name} pool liquidity fell ${liquidityDropPercent.toFixed(1)}% since its last liquidity alert`,
+            watchStartedAt,
+          })
+          lastLiquidityAlertUsd = currentLiquidityUsd
+          lastLiquidityAlertAt = new Date(now).toISOString()
+        }
+      } else if (lastLiquidityAlertUsd === null && currentLiquidityUsd !== null && currentLiquidityUsd > 0) {
+        lastLiquidityAlertUsd = currentLiquidityUsd
+      }
+      const riskFeedIsFresh = !trendingError.value
+        && now - trendingUpdatedAt.value.getTime() < marketFeedFreshnessWindowMs
+      const latestRisk = riskFeedIsFresh
+        ? allLaunchCoins.value.find((feedCoin) => marketFeedCoinKey(feedCoin) === marketFeedCoinKey(coin))?.risk
+        : undefined
+      let risk = coin.risk
+      if (latestRisk && latestRisk.level !== 'limited') {
+        const previousSeverity = riskSeverity(coin.risk.level)
+        const latestSeverity = riskSeverity(latestRisk.level)
+        if (previousSeverity !== null && latestSeverity !== null && latestSeverity > previousSeverity) {
+          addWatchlistSignalAlert({
+            key: `trending:${key}`,
+            name: coin.name,
+            kind: 'risk',
+            changePercent: -1,
+            detail: `${coin.name} review worsened: ${coin.risk.label} → ${latestRisk.label}`,
+            watchStartedAt,
+          })
+        }
+        risk = latestRisk
+      }
       const trades = (update.buys24h ?? coin.buys24h ?? 0) + (update.sells24h ?? coin.sells24h ?? 0)
       const momentumLabel = update.marketStatus === 'BEARISH'
         ? 'BEARISH · DUMPED'
@@ -1429,14 +1667,17 @@ async function refreshSavedTrendingMarkets() {
         name: coin.name,
         symbol: coin.symbol,
         image: coin.image,
-        risk: coin.risk,
+        risk,
         momentumScore: coin.momentumScore,
         momentumLabel,
         watchStartedAt,
         watchStartPriceUsd,
         lastObservedPriceUsd,
+        lastPriceAlertPriceUsd,
         lastPriceAlertPercent,
         lastPriceAlertAt,
+        lastLiquidityAlertUsd,
+        lastLiquidityAlertAt,
       }
     })
     saveTrendingWatchlist()
@@ -1628,6 +1869,11 @@ function scanTrendingCoin(address: string) {
 
 function selectMarketCoin(coin: TrendingMemecoin) {
   selectedMarketCoin.value = coin
+}
+
+function selectPumpUpCoin(coin: TrendingMemecoin) {
+  dismissPumpUpPanel()
+  selectMarketCoin(coin)
 }
 
 async function runScan() {
@@ -1904,8 +2150,8 @@ async function installMemeScopeApp() {
 
 function downloadAndroidApp() {
   const link = document.createElement('a')
-  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.24.apk'
-  link.download = 'SHIBA-RUG-CHECKER-v1.24.apk'
+  link.href = '/downloads/SHIBA-RUG-CHECKER-v1.25.apk'
+  link.download = 'SHIBA-RUG-CHECKER-v1.25.apk'
   link.rel = 'noopener'
   document.body.appendChild(link)
   link.click()
@@ -2086,7 +2332,7 @@ onUnmounted(() => {
         <img class="scanner-brand-mark" src="/shiba-rug-checker-logo.png" alt="" />
         <span>SHIBA RUG <span>CHECKER</span></span>
       </a>
-      <div class="scanner-edition">ON-CHAIN RISK DESK <span>V1.0</span></div>
+      <div class="scanner-edition">ON-CHAIN RESEARCH <span>V1.0</span></div>
       <div class="scanner-nav-label">WORKSPACE</div>
       <nav class="scanner-nav" aria-label="Main navigation">
         <button type="button" :class="{ selected: activePage === 'landing' }" :aria-current="activePage === 'landing' ? 'page' : undefined" @click="navigateToLanding">home<i class="nav-home-icon"><House aria-hidden="true" /></i></button>
@@ -2106,12 +2352,12 @@ onUnmounted(() => {
           <small>{{ chain.count }}</small>
         </div>
       </div>
-      <div class="scanner-sidebar-bottom"><span>READ THE SIGNALS</span><p>Risk indicators are snapshots, not guarantees. A clean scan cannot rule out a rug pull.</p><small>SHIBA RUG CHECKER <b>·</b> 2026</small></div>
+      <div class="scanner-sidebar-bottom"><span>HOW IT WORKS</span><p>Market data and available checks come from supported providers. Coverage and update times can vary.</p><small>SHIBA RUG CHECKER <b>·</b> 2026</small></div>
     </aside>
 
     <main id="top" class="scanner-main home-page">
       <header class="scanner-topbar" :class="{ 'landing-header': activePage === 'landing' }">
-        <div class="scanner-breadcrumb">RISK TERMINAL <span>/</span> <strong>{{ pageHeading.toUpperCase() }}</strong></div>
+        <div class="scanner-breadcrumb">RESEARCH WORKSPACE <span>/</span> <strong>{{ pageHeading.toUpperCase() }}</strong></div>
         <div class="scanner-top-actions">
           <div class="feed-state">
             <span :class="marketFeedStatus === 'LIVE' ? 'feed-live' : 'feed-sample'"></span>
@@ -2139,7 +2385,7 @@ onUnmounted(() => {
               <header class="notification-header">
                 <div class="notification-heading">
                   <strong id="app-notification-title">Notifications <span>{{ unreadNotificationCount }} unread</span></strong>
-                  <small>Claims, donations and watchlist updates</small>
+                  <small>Claims &amp; donations · price moves ≥5% (15-minute cooldown) · liquidity drops ≥10% (30-minute cooldown)</small>
                 </div>
                 <div class="notification-tools">
                   <label><input type="checkbox" :checked="notificationSoundEnabled" @change="setNotificationSound(($event.target as HTMLInputElement).checked)" /> SOUND</label>
@@ -2184,8 +2430,8 @@ onUnmounted(() => {
               </article>
               <article v-for="alert in watchlistAlerts" :key="alert.id" class="notification-item">
                 <button type="button" class="notification-open" @click="openWatchlistAlert(alert)">
-                  <span class="notification-direction" :class="alert.changePercent >= 0 ? 'alert-up' : 'alert-down'">{{ alert.changePercent >= 0 ? '↑' : '↓' }}</span>
-                  <span><strong>{{ alert.name }} is {{ alert.changePercent >= 0 ? 'up' : 'down' }} {{ Math.abs(alert.changePercent).toFixed(1) }}% since added</strong><small>Tracked for {{ trackingDuration(alert.watchStartedAt || alert.createdAt) }} · Alerts continue until removed</small></span>
+                  <span class="notification-direction" :class="alert.kind === 'price' && (alert.changePercent ?? 0) >= 0 ? 'alert-up' : 'alert-down'">{{ alert.kind === 'risk' ? '!' : alert.kind === 'liquidity' || (alert.changePercent ?? 0) < 0 ? '↓' : '↑' }}</span>
+                  <span><strong>{{ watchlistAlertTitle(alert) }}</strong><small>Tracked for {{ trackingDuration(alert.watchStartedAt || alert.createdAt) }} · In-app watchlist update</small></span>
                   <b v-if="!alert.read" aria-label="Unread">•</b>
                 </button>
                 <button type="button" class="notification-remove" :aria-label="`Remove ${alert.name} notification`" title="Remove notification" @click="removeWatchlistAlert(alert.id)">×</button>
@@ -2256,7 +2502,7 @@ onUnmounted(() => {
                     v-else
                     type="button"
                     class="announcement-slide-cta"
-                    @click="currentSlide = landingSlides.length ? (currentSlide + 1) % landingSlides.length : 0"
+                    @click="openAnnouncement"
                   >
                     {{ currentAnnouncement.cta }} <span aria-hidden="true">↗</span>
                   </button>
@@ -2282,11 +2528,11 @@ onUnmounted(() => {
 
         <section class="landing-intro" aria-labelledby="landing-intro-title">
           <div class="scan-eyebrow"><span></span> MEMECOIN RESEARCH & MARKET SIGNALS</div>
-          <h1 id="landing-intro-title">See the signal.<br /><em>Skip the guesswork.</em></h1>
-          <p>SHIBA RUG CHECKER helps you explore new memecoins, follow cross-chain market activity, and review token and liquidity risk signals before making your own decision. Research tools are informative—not financial advice or a guarantee of safety.</p>
+          <h1 id="landing-intro-title">Memecoin research,<br /><em>made easier.</em></h1>
+          <p>Explore memecoin markets, compare available trading and liquidity data, review token checks, and save pairs to follow. SHIBA RUG CHECKER organizes research information in one place so you can make your own decisions.</p>
           <aside class="landing-use-notice" aria-label="What SHIBA RUG CHECKER does and does not do">
-            <strong>Research and tracking—not an exchange</strong>
-            <p>SHIBA RUG CHECKER is an educational research tool for people new to memecoins and experienced traders alike. It does not accept deposits, buy or sell crypto, or hold your funds. Connect a wallet to view its SOL balance and detected memecoin holdings; your assets remain in your wallet. Any optional wallet transaction, such as a donation, must be initiated and approved by you in your wallet.</p>
+            <strong>A research tool, not an exchange</strong>
+            <p>You do not deposit or trade crypto through SHIBA RUG CHECKER. Connecting a wallet lets you view its SOL balance and detected token holdings; your assets stay in your wallet. Any optional transaction must be reviewed and approved by you in your wallet.</p>
           </aside>
           <button type="button" class="landing-intro-action" @click="activePage = 'markets'">EXPLORE LIVE MARKETS <span aria-hidden="true">↗</span></button>
         </section>
@@ -2295,33 +2541,33 @@ onUnmounted(() => {
           <div class="landing-section-heading">
             <div>
               <div class="scan-eyebrow"><span></span> THE SHIBA RUG CHECKER PLATFORM</div>
-              <h2 id="landing-platform-title">One risk desk for the memecoin market.</h2>
+              <h2 id="landing-platform-title">Explore, review, and track in one place.</h2>
             </div>
-            <p>SHIBA RUG CHECKER brings discovery, market context, contract screening, and personal tracking together so users can investigate faster and make more informed decisions.</p>
+            <p>Start with a market pair, open its details, and save it if you want to follow it. Data comes from supported providers and may be incomplete or delayed.</p>
           </div>
           <div class="landing-feature-grid">
             <article>
               <span>01</span>
-              <strong>Live Market Tape</strong>
-              <p>Follow active pairs across supported chains, rank launches by quality, and monitor liquidity, volume, movement, and buys versus sells.</p>
+              <strong>Discover market pairs</strong>
+              <p>Browse new and active pairs on supported networks. Compare pool age, price movement, liquidity, volume, and trading activity.</p>
               <button type="button" @click="activePage = 'markets'">OPEN MARKET TAPE <b>↗</b></button>
             </article>
             <article>
               <span>02</span>
-              <strong>Contract Risk Scanner</strong>
-              <p>Check token controls, holder concentration, tax signals, liquidity, and available provider risk data before a deeper review.</p>
+              <strong>Review token checks</strong>
+              <p>Enter a supported token address to see available contract, holder, tax, and liquidity checks, along with any data that could not be retrieved.</p>
               <button type="button" @click="activePage = 'scanner'">ANALYZE A TOKEN <b>↗</b></button>
             </article>
             <article>
               <span>03</span>
-              <strong>Watchlists &amp; Tracking</strong>
-              <p>Save pairs you want to monitor, review them in one place, and keep an eye on changing market conditions without losing your research trail.</p>
+              <strong>Keep a watchlist</strong>
+              <p>Save pairs you want to revisit and review their available market information from your watchlist.</p>
               <button type="button" @click="activePage = 'watchlist'">VIEW WATCHLIST <b>↗</b></button>
             </article>
             <article>
               <span>04</span>
-              <strong>Cross-Chain Intelligence</strong>
-              <p>Compare Solana, EVM, and other supported ecosystems through a consistent interface built to surface relevant on-chain context.</p>
+              <strong>Use supported networks</strong>
+              <p>Switch between the networks available in the app. Data coverage and the checks offered can differ by network and token.</p>
               <button type="button" @click="activePage = 'markets'">EXPLORE CHAINS <b>↗</b></button>
             </article>
           </div>
@@ -2331,34 +2577,34 @@ onUnmounted(() => {
           <div class="landing-section-heading">
             <div>
               <div class="scan-eyebrow"><span></span> HOW THE SYSTEM WORKS</div>
-              <h2 id="landing-how-title">What is SHIBA RUG CHECKER?</h2>
+              <h2 id="landing-how-title">How to use SHIBA RUG CHECKER.</h2>
             </div>
-            <p>It is a memecoin research and tracking desk—not an exchange. Explore provider-surfaced markets, review available risk signals, follow pairs, and take part in optional community features. The information can help guide your own research, but it cannot guarantee a token is safe or predict what happens next.</p>
+            <p>Use the app to gather context before making your own decision. Market data and checks are informational; they do not predict prices or guarantee an outcome.</p>
           </div>
           <div class="landing-feature-grid landing-how-grid">
             <article>
               <span>01</span>
-              <strong>MemeScope Market Tracking</strong>
-              <p>Market Tape surfaces new and active DEX pairs from supported data providers. Compare pool age, price movement, liquidity, volume, and activity, then save pairs to your watchlist. Provider coverage may be incomplete or delayed.</p>
+              <strong>1. Find a pair</strong>
+              <p>Use Market Tape to browse new and active DEX pairs. Filters, including Potential Picks, help narrow the list but are not buy or sell recommendations.</p>
               <button type="button" @click="activePage = 'markets'">EXPLORE MARKET TAPE <b>↗</b></button>
             </article>
             <article>
               <span>02</span>
-              <strong>Review Risk Signals</strong>
-              <p>The scanner checks available token controls, holder concentration, liquidity, tax signals, and provider findings. A “Review Clear” result only means the checks that ran found no listed warning; it is not a safety certification.</p>
+              <strong>2. Open its details</strong>
+              <p>Review the chart and available market information, then use Analyze Token to check supported contract and holder signals for a token address.</p>
               <button type="button" @click="goToScanner">OPEN THE SCANNER <b>↗</b></button>
             </article>
             <article>
               <span>03</span>
-              <strong>Tasks &amp; SHIBA Points</strong>
-              <p>Points are in-app reward units, not cash or SOL. Earn them through daily login (50–100 points across a 100-day streak), eligible community missions, successful invites (1,000 points for a new signup), and the one-time app-install reward where eligible. Some missions need proof and admin review. Check the app for current reward and redemption terms.</p>
-              <button type="button" @click="openTaskCenter">VIEW TASKS &amp; REWARDS <b>↗</b></button>
+              <strong>3. Read the results</strong>
+              <p>Each review reflects the checks that returned data at that time. “Review Clear” means no warning was found by the checks that ran; it does not certify a token as safe. Unavailable checks are not the same as passing checks.</p>
+              <button type="button" @click="goToScanner">OPEN THE SCANNER <b>↗</b></button>
             </article>
             <article>
               <span>04</span>
-              <strong>Optional Points Arcade</strong>
-              <p>Play wheel, dice, slots, scratch cards, or cards using a points wager. A play may return points or lose the wager; outcomes are not guaranteed, and game odds, wager limits, and prize-pool limits apply.</p>
-              <button type="button" @click="activePage = 'games'">EXPLORE THE ARCADE <b>↗</b></button>
+              <strong>4. Save and follow</strong>
+              <p>Add pairs to your watchlist to revisit them and keep track of changing market information. Provider updates can be delayed or unavailable.</p>
+              <button type="button" @click="activePage = 'watchlist'">VIEW WATCHLIST <b>↗</b></button>
             </article>
           </div>
         </section>
@@ -2367,34 +2613,34 @@ onUnmounted(() => {
           <div class="landing-section-heading">
             <div>
               <div class="scan-eyebrow"><span></span> FOR PEOPLE AND PROJECTS IN THE MARKET</div>
-              <h2 id="landing-access-title">Built for access, clarity, and trust.</h2>
+              <h2 id="landing-access-title">More tools when you need them.</h2>
             </div>
-            <p>SHIBA RUG CHECKER brings project visibility and independent research into one workspace. Paid placements are disclosed, prices are presented with context, and no market signal or product feature promises a financial outcome.</p>
+            <p>Market research is the core of the app. Accounts, community features, mobile access, and paid listings are optional.</p>
           </div>
           <div class="landing-feature-grid landing-how-grid">
             <article>
               <span>01</span>
-              <strong>Promote a Solana Token</strong>
-              <p>Project teams can submit token details and choose a 21-, 42-, 63-, 84-, or 365-day Market Tape placement. The base is $10 per 21 days, payable on Solana in SOL, USDT, or USDC. SOL pricing uses a live reference rate when the order is created. A promoted badge confirms payment—not project verification or a safety endorsement. Paid placement cannot guarantee attention, trading activity, price performance, or returns.</p>
-              <button type="button" @click="activePage = 'promote'">PROMOTE A TOKEN <b>↗</b></button>
+              <strong>SHIBA Points and tasks</strong>
+              <p>Sign in to see available community tasks and points in your account. Points are in-app units, not cash or SOL; eligibility and current reward terms are shown in the app.</p>
+              <button type="button" @click="openTaskCenter">VIEW TASKS &amp; REWARDS <b>↗</b></button>
             </article>
             <article>
               <span>02</span>
-              <strong>Choose a Display Currency</strong>
-              <p>In Account → Settings, choose a country to set your preferred currency; the choice is saved in this browser. Market values are converted from USD using reference exchange rates, with the update date and refresh option shown in settings. This changes presentation only—not on-chain prices, wallet holdings, payment amounts, or transaction settlement.</p>
-              <button type="button" @click="activePage = 'markets'">VIEW MARKET VALUES <b>↗</b></button>
+              <strong>Connect your wallet</strong>
+              <p>Optionally connect a wallet to view its SOL balance and detected token holdings. The app does not custody your assets or trade on your behalf.</p>
+              <button type="button" @click="openAccountLogin">CONNECT WALLET <b>↗</b></button>
             </article>
             <article>
               <span>03</span>
-              <strong>Use the Mobile App</strong>
-              <p>Install and open the responsive research desk, then sign in inside the app to claim a one-time 50,000-point reward. Earlier app rewards remain in your balance and do not reduce this reward. These points are not cash or on-chain $SRC. Follow markets and watchlists from mobile; wallet actions still require your approval.</p>
-              <button type="button" @click="installMemeScopeApp">INSTALL OR OPEN APP <b>↗</b></button>
+              <strong>Paid token listings</strong>
+              <p>Project teams can submit a Solana token for a paid Market Tape listing. Choose 21, 42, 63, 84, or 365 days; pricing starts at $10 per 21 days. Listings are reviewed before publication, and the promoted label identifies paid placement.</p>
+              <button type="button" @click="activePage = 'promote'">PROMOTE A TOKEN <b>↗</b></button>
             </article>
             <article>
               <span>04</span>
-              <strong>Your Wallet Stays Yours</strong>
-              <p>The platform does not accept deposits, custody assets, or trade on your behalf. A connected wallet can display its SOL balance and detected memecoin holdings. Any optional transaction must be initiated by you and approved in your wallet.</p>
-              <button type="button" @click="openAccountLogin">CONNECT TO VIEW WALLET <b>↗</b></button>
+              <strong>Use the Mobile App</strong>
+              <p>Open the responsive site or install the Android app to follow markets and your watchlist on mobile. Sign in to check whether the one-time app reward is available for your account.</p>
+              <button type="button" @click="installMemeScopeApp">INSTALL OR OPEN APP <b>↗</b></button>
             </article>
           </div>
         </section>
@@ -2403,55 +2649,65 @@ onUnmounted(() => {
           <div class="landing-section-heading roadmap-heading">
             <div>
               <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ROADMAP</div>
-              <h2 id="landing-roadmap-title">Built for the next stage of research.</h2>
+              <h2 id="landing-roadmap-title">What’s available and what’s next.</h2>
             </div>
-            <p>Shipping in focused stages so every new signal improves discovery, clarity, and decision support without overstating certainty.</p>
+            <p>See what is live today and which improvements are planned for clearer alerts, more transparent market data, and community research.</p>
           </div>
           <div class="roadmap-track">
             <article class="roadmap-stage roadmap-complete">
               <span>01 · LIVE NOW</span>
               <strong>Research foundation</strong>
-              <p>Cross-chain market discovery, live quality scoring, contract review, liquidity tracking, and watchlists.</p>
+              <p>Cross-chain market discovery, quality filters, token checks, liquidity tracking, and watchlists.</p>
             </article>
             <article class="roadmap-stage roadmap-complete">
               <span>02 · LIVE NOW</span>
               <strong>Mobile-ready desk</strong>
-              <p>Responsive terminal views and installable app access for monitoring from desktop or mobile.</p>
+              <p>Responsive market and watchlist views, with installable app access for monitoring on mobile.</p>
+            </article>
+            <article class="roadmap-stage roadmap-complete">
+              <span>03 · LIVE NOW</span>
+              <strong>More alerts and market context</strong>
+              <p>Watchlist alerts for price moves of at least 5%, liquidity drops of at least 10%, and worsening reviews when fresh data is available. Market filters save on this device; token details include historical charts and grouped review levels.</p>
             </article>
             <article class="roadmap-stage">
-              <span>03 · IN DEVELOPMENT</span>
-              <strong>Deeper alerts &amp; intelligence</strong>
-              <p>Advanced watchlist alerts, historical trend context, stronger risk grouping, and personalized market views.</p>
+              <span>04 · UPCOMING</span>
+              <strong>Clearer data freshness</strong>
+              <p>Show provider update times, history gaps, and coverage notes so users can better judge when market data may be delayed or incomplete.</p>
             </article>
             <article class="roadmap-stage">
-              <span>04 · NEXT</span>
+              <span>05 · UPCOMING</span>
+              <strong>Custom watchlist controls</strong>
+              <p>Let users choose which price, liquidity, and review changes matter to them, with adjustable thresholds and clearer notification controls.</p>
+            </article>
+            <article class="roadmap-stage">
+              <span>06 · UPCOMING</span>
               <strong>Community research tools</strong>
-              <p>Shared lists, research annotations, portfolio-level context, and transparent product updates.</p>
+              <p>Explore shared watchlists and research notes with source links and context to help people compare findings.</p>
             </article>
           </div>
-          <div class="cobra-token-launch" role="status">
+          <div class="cobra-token-launch" aria-label="SHIBA RUG CHECKER community token information">
             <div>
-              <span>SHIBA RUG CHECKER TOKEN</span>
+              <span>SHIBA RUG CHECKER COMMUNITY TOKEN</span>
               <strong>$SRC</strong>
             </div>
-            <p>The SHIBA RUG CHECKER community coin is launching soon. Launch timing and official contract details will be announced through verified SHIBA RUG CHECKER channels only.</p>
-            <b>LAUNCHING SOON</b>
+            <p>Launch timing and the official contract address will be shared through verified SHIBA RUG CHECKER channels. Check the official address before interacting with any token claiming to be $SRC.</p>
+            <b>OFFICIAL DETAILS TO COME</b>
           </div>
           <div class="cobra-referral-rewards">
             <div>
-              <span>SHIBA RUG CHECKER COMMUNITY REWARDS</span>
-              <strong>Invite friends. Earn points. Unlock more.</strong>
+              <span>COMMUNITY REWARDS</span>
+              <strong>Invite friends. Earn SHIBA Points.</strong>
             </div>
-            <p>Earn <b>1,000 points for every successful friend invitation</b>. Rewards can be converted to $SRC after launch and used to join selected SHIBA RUG CHECKER community events, drops, and experiences.</p>
+            <p>Earn <b>1,000 points for a successful friend invitation</b>. Points are in-app rewards, not cash or SOL. Check Tasks for current eligibility and reward terms; official $SRC details will be announced through verified channels.</p>
           </div>
-          <small>Roadmap timing is subject to provider availability, data quality, testing, and product priorities.</small>
+          <small>Roadmap timing may change based on provider availability, data quality, testing, and product priorities.</small>
         </section>
 
         <section class="mobile-install-card" aria-labelledby="mobile-install-title">
           <div class="mobile-install-copy">
             <div class="scan-eyebrow"><span></span> SHIBA RUG CHECKER ON MOBILE</div>
-            <h2 id="mobile-install-title">Your risk desk, in your pocket.</h2>
-            <p>Install and open SHIBA RUG CHECKER, then sign in inside the app to claim a one-time {{ appRewardPoints.toLocaleString() }}-point reward. It is added to your existing balance. Points are not cash or on-chain $SRC.</p>
+            <h2 id="mobile-install-title">Take your research with you.</h2>
+            <p>Follow markets and your watchlist from mobile. Sign in inside the app to check and claim the one-time {{ appRewardPoints.toLocaleString() }}-point reward if it is available for your account. Points are in-app rewards, not cash or SOL.</p>
             <button
               v-if="isPwaInstalled && walletSession?.token && appRewardClaimed"
               type="button"
@@ -2503,8 +2759,8 @@ onUnmounted(() => {
             <a
               v-else-if="!isPwaInstalled && isAndroidDevice"
               class="mobile-install-button"
-              href="/downloads/SHIBA-RUG-CHECKER-v1.24.apk"
-              download="SHIBA-RUG-CHECKER-v1.24.apk"
+              href="/downloads/SHIBA-RUG-CHECKER-v1.25.apk"
+              download="SHIBA-RUG-CHECKER-v1.25.apk"
               rel="noopener"
               aria-label="Download SHIBA RUG CHECKER APK"
             >
@@ -2621,38 +2877,13 @@ onUnmounted(() => {
 
         <template v-if="activePage === 'markets'">
           <div class="market-totals"><div><span>FRESH PAIRS</span><strong>{{ freshPairCount === null ? 'N/A' : freshPairCount }}</strong></div><div><span>COMBINED LIQUIDITY</span><strong>{{ formatMarketTotal(totalTrendingLiquidity) }}</strong><small>{{ marketMetricCoverage(visibleTrendingCoins, 'liquidityUsd') }}</small></div><div><span>24H VOLUME</span><strong>{{ formatMarketTotal(totalTrendingVolume) }}</strong><small>{{ marketMetricCoverage(visibleTrendingCoins, 'volume24h') }}</small></div><div><span>FAST GROWERS · {{ selectedMarketTimeframe.toUpperCase() }}</span><strong>{{ fastGrowerCount === null ? 'N/A' : fastGrowerCount }}</strong></div></div>
-          <div v-if="pumpUpPanelVisible" class="pump-up-overlay" role="presentation" @click.self="dismissPumpUpPanel">
-            <section class="pump-up-panel" role="dialog" aria-modal="true" aria-labelledby="pump-up-title" aria-label="Top 10 memecoin 24 hour gainers">
-              <header class="pump-up-header">
-                <div>
-                  <span class="pump-up-kicker"><i></i> LIVE MARKET PULSE</span>
-                  <h2 id="pump-up-title">Top 10 Memecoins <em>– 24H Gainers</em></h2>
-                  <p>Biggest 24-hour gains across detected memecoins</p>
-                </div>
-                <div class="pump-up-header-actions">
-                  <strong class="pump-up-badge">PUMP UP 🚀</strong>
-                  <button class="pump-up-close" type="button" aria-label="Close Pump Up gainers panel" title="Hide until the next 5-hour update" @click="dismissPumpUpPanel">×</button>
-                </div>
-              </header>
-              <div v-if="topPumpCoins.length" class="pump-up-grid">
-                <div v-for="(coin, index) in topPumpCoins" :key="`${coin.chainId}:${coin.address}`" class="pump-up-card">
-                  <span class="pump-up-rank">{{ String(index + 1).padStart(2, '0') }}</span>
-                  <TokenLogo :src="coin.image" :symbol="coin.symbol" :address="coin.address" :size="34" />
-                  <span class="pump-up-token">
-                    <strong>{{ coin.name }}</strong>
-                    <small>{{ coin.symbol }}</small>
-                  </span>
-                  <strong class="pump-up-change">▲ {{ coin.change24h?.toFixed(2) }}%</strong>
-                </div>
-              </div>
-              <p v-else class="pump-up-empty">No qualifying 24-hour gainers were detected in this update. We’ll check again in 5 hours.</p>
-              <footer class="pump-up-footer">
-                <span>Memecoin market is heating up! 🔥</span>
-                <small>24H gains · Updated every 5 hours</small>
-                <button class="pump-up-close" type="button" aria-label="Close Pump Up gainers panel" title="Hide until the next 5-hour update" @click="dismissPumpUpPanel">× <span>Close</span></button>
-              </footer>
-            </section>
-          </div>
+          <PumpUpGainers
+            v-if="pumpUpPanelVisible"
+            :coins="topPumpCoins"
+            :updated-at="pumpUpSnapshot?.updatedAt ?? ''"
+            @close="dismissPumpUpPanel"
+            @select="selectPumpUpCoin"
+          />
           <div class="market-timeframes" role="group" aria-label="Price movement timeframe">
             <span>PRICE MOVE</span>
             <button v-for="timeframe in (['m5', 'h1', 'h6', 'h24'] as const)" :key="timeframe" type="button" :class="{ active: selectedMarketTimeframe === timeframe }" :aria-pressed="selectedMarketTimeframe === timeframe" @click="selectedMarketTimeframe = timeframe">{{ timeframe === 'm5' ? '5M' : timeframe === 'h1' ? '1H' : timeframe === 'h6' ? '6H' : '24H' }}</button>
@@ -2671,7 +2902,7 @@ onUnmounted(() => {
               <input v-model="trendingSearchQuery" type="search" placeholder="Search memecoins" aria-label="Search memecoins by name, ticker, or contract address" />
             </label>
             <button class="advanced-filter-toggle" type="button" :aria-expanded="advancedFiltersOpen" @click="advancedFiltersOpen = !advancedFiltersOpen">FILTERS<span>{{ activeMarketFilterCount }}</span></button>
-            <button v-if="trendingMode === 'new'" class="advanced-filter-toggle quality-picks-toggle" :class="{ active: newPairsQualityOnly }" type="button" :aria-pressed="newPairsQualityOnly" title="Quality picks require a score of at least 55, at least $5,000 liquidity and $1,000 24h volume, and a clear or caution review. This is not a safety guarantee." @click="newPairsQualityOnly = !newPairsQualityOnly">QUALITY PICKS<span>{{ newPairQualityPickCount }}</span></button>
+            <button class="advanced-filter-toggle quality-picks-toggle" :class="{ active: potentialPicksOnly }" type="button" :aria-pressed="potentialPicksOnly" title="Potential picks require a score of at least 55, chain-appropriate liquidity and volume, and a clear completed provider review. This is not a safety guarantee." @click="potentialPicksOnly = !potentialPicksOnly">POTENTIAL PICKS<span>{{ potentialPickCount }}</span></button>
           </div>
           <div class="chain-filters" role="group" aria-label="Filter launches by chain">
             <span>CHAIN</span>
@@ -2732,13 +2963,13 @@ onUnmounted(() => {
           <div v-if="marketFeedError && !marketFeedCoins.length" class="market-error" role="alert"><strong>{{ trendingMode === 'new' ? 'New-pair feed unavailable' : 'Live launch feed unavailable' }}</strong><span>{{ marketFeedError }}</span><button type="button" @click="refreshCurrentMarketFeed">RETRY ↻</button></div>
           <div v-else-if="marketFeedLoading && !marketFeedCoins.length" class="market-loading market-skeleton" role="status"><span></span><span></span><span></span><span></span><small>{{ trendingMode === 'new' ? 'Discovering recently created pairs…' : 'Loading live market pairs…' }}</small></div>
           <div v-else-if="trendingSearchQuery.trim() && visibleTrendingCoins.length === 0" class="market-empty"><strong>No memecoins match “{{ trendingSearchQuery.trim() }}”.</strong><span>Try another name, ticker, or contract address.</span></div>
-          <div v-else-if="trendingMode === 'new' && newPairsQualityOnly && visibleTrendingCoins.length === 0" class="market-empty"><strong>No pairs currently meet the quality-pick thresholds.</strong><span>Turn off QUALITY PICKS to view every detected recent pair. Missing metrics and risk data are not treated as positive evidence.</span></div>
+          <div v-else-if="potentialPicksOnly && visibleTrendingCoins.length === 0" class="market-empty"><strong>No launches currently meet the potential-pick thresholds.</strong><span>Only completed clear provider reviews qualify. Unknown or flagged risk checks are not treated as safe; turn off POTENTIAL PICKS to inspect all detected pairs and their risk labels.</span></div>
           <div v-else-if="trendingMode === 'new' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No recently created pairs were returned by the supported providers.</strong><span>Try another chain or check back after the next feed refresh. Unavailable market metrics remain marked N/A.</span></div>
           <div v-else-if="trendingMode === 'clear' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No fully clear reviews in the current fresh pool list.</strong><span>That does not make other tokens safe; their review may have warnings or missing data.</span></div>
           <div v-else-if="trendingMode === 'boosted' && visibleTrendingCoins.length === 0" class="market-empty"><strong>No boosted coins found in the current fresh pool list.</strong><span>Boosted listings will appear here when they match the current launch and market data filters.</span></div>
           <div v-else-if="visibleTrendingCoins.length === 0" class="market-empty"><strong>No pairs match the selected filters.</strong><span>Adjust the chain, timeframe, search, or advanced filters.</span></div>
           <TrendingTable v-else :coins="displayedTrendingCoins" :timeframe="selectedMarketTimeframe" :show-seconds-age="trendingMode === 'new'" :watchlist-keys="savedTrendingKeys" :pump-up-keys="topPumpCoins.map((coin) => marketFeedCoinKey(coin))" :liquidity-changes="activeLiquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
-          <div class="market-foot"><span>{{ trendingMode === 'new' ? (newPairsQualityOnly ? 'Quality picks require score ≥55, liquidity ≥$5K, 24h volume ≥$1K, and a clear or caution review; they are not safety guarantees.' : 'Latest pools from supported providers; up to 200 unique tokens, limited to pools created within the last 30 days. Pool age uses the provider creation timestamp.') : 'Showing up to 100 ranked pools from supported chains, created within the last 30 days.' }}</span><span>Quality tiers combine available liquidity, volume, activity, momentum, and review data; they are not safety guarantees.</span></div>
+          <div class="market-foot"><span>{{ potentialPicksOnly ? 'Potential picks require score ≥55, clear completed contract checks, and chain-appropriate liquidity and volume ($500 / $25 for Solana; $5K / $1K for other supported chains). Clear reviews are not safety guarantees.' : trendingMode === 'new' ? 'Latest pools from supported providers; up to 200 unique tokens, limited to pools created within the last 30 days. Pool age uses the provider creation timestamp.' : 'Showing up to 100 ranked pools from supported chains, created within the last 30 days.' }}</span><span>Quality tiers combine available liquidity, volume, activity, momentum, and review data; they are not safety guarantees.</span><span>Your chain, filters, timeframe, and search are saved in this browser.</span></div>
         </template>
 
         <template v-else>
@@ -2746,11 +2977,11 @@ onUnmounted(() => {
           <div class="market-controls"><div class="market-caption">PINNED NEW TOKENS <span>· {{ visibleSavedTrendingCoins.length }} saved</span></div><label class="market-search"><span>⌕</span><input v-model="query" type="search" placeholder="Filter name, ticker, address" aria-label="Filter watchlist tokens" /></label></div>
           <TrendingTable :coins="visibleSavedTrendingCoins" :watchlist-keys="savedTrendingKeys" :liquidity-changes="liquidityChanges" @scan="scanTrendingCoin" @select="selectMarketCoin" @watchlist-toggle="toggleTrendingWatchlist" />
           <section v-if="visibleCoins.length" class="older-watchlist"><div class="market-caption">OLDER MARKET ASSETS <span>· {{ visibleCoins.length }} saved</span></div><div id="coin-table"><CoinTable :coins="visibleCoins" :favorites="favorites" :loading="loading" filter="Watchlist" @select="selectedListedCoin = $event" @toggle-favorite="toggleFavorite" @sort="sortKey = $event" /></div></section>
-          <div class="market-foot"><span>Saved fresh tokens stay here even when they leave discovery.</span><span>Market values refresh every minute when data is available.</span></div>
+          <div class="market-foot"><span>Saved fresh tokens stay here even when they leave discovery.</span><span>Market values refresh every minute when data is available.</span><span>In-app alerts: price moves ≥5% with a 15-minute cooldown, liquidity drops ≥10% with a 30-minute cooldown, and worsened review categories when fresh data is available.</span></div>
         </template>
       </section>
 
-      <footer class="scanner-footer"><span>SHIBA RUG CHECKER <b>/</b> ON-CHAIN RISK DESK</span><span>Independent signals. Always verify on-chain.</span></footer>
+      <footer class="scanner-footer"><span>SHIBA RUG CHECKER <b>/</b> MARKET RESEARCH</span><span>Market and token information for your own research.</span></footer>
     </main>
     <MarketCoinDetail :coin="selectedMarketCoin" @close="selectedMarketCoin = null" @scan="scanTrendingCoin" />
     <CoinMarketDetail :coin="selectedListedCoin" @close="selectedListedCoin = null" />
@@ -3540,20 +3771,28 @@ onUnmounted(() => {
 
 .roadmap-track {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
-  border-top: 1px solid rgba(122, 247, 179, 0.22);
 }
 
 .roadmap-stage {
   position: relative;
   min-height: 180px;
-  padding: 28px 22px 10px 0;
+  padding: 28px 22px 22px 0;
+  border-top: 1px solid rgba(122, 247, 179, 0.22);
 }
 
-.roadmap-stage:not(:last-child) {
+.roadmap-stage:not(:nth-child(3n)) {
   margin-right: 18px;
   border-right: 1px solid rgba(160, 177, 181, 0.16);
+}
+
+.roadmap-stage:nth-child(-n+3) {
+  border-bottom: 1px solid rgba(160, 177, 181, 0.16);
+}
+
+.roadmap-stage:nth-child(n+4) {
+  padding-top: 34px;
 }
 
 .roadmap-stage::before {
@@ -3600,6 +3839,34 @@ onUnmounted(() => {
   color: rgba(193, 210, 215, 0.48);
   font-size: 0.74rem;
   line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .roadmap-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .roadmap-stage:not(:nth-child(3n)) {
+    margin-right: 0;
+    border-right: 0;
+  }
+
+  .roadmap-stage:not(:nth-child(2n)) {
+    margin-right: 18px;
+    border-right: 1px solid rgba(160, 177, 181, 0.16);
+  }
+
+  .roadmap-stage:nth-child(-n+3) {
+    border-bottom: 0;
+  }
+
+  .roadmap-stage:nth-child(-n+2) {
+    border-bottom: 1px solid rgba(160, 177, 181, 0.16);
+  }
+
+  .roadmap-stage:nth-child(n+3) {
+    padding-top: 34px;
+  }
 }
 
 .cobra-token-launch {
@@ -4826,9 +5093,17 @@ onUnmounted(() => {
     border-bottom: 1px solid rgba(160, 177, 181, 0.16);
   }
 
-  .roadmap-stage:not(:last-child) {
+  .roadmap-stage:not(:nth-child(2n)) {
     margin-right: 0;
     border-right: 0;
+  }
+
+  .roadmap-stage:nth-child(-n+2) {
+    border-bottom: 0;
+  }
+
+  .roadmap-stage:nth-child(n+3) {
+    padding-top: 26px;
   }
 
   .cobra-token-launch {

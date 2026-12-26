@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ColorType, createChart, CrosshairMode, LineStyle, PriceScaleMode, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts'
 import TokenLogo from './TokenLogo.vue'
+import MarketTradePanel from './MarketTradePanel.vue'
 import type { MarketChartInterval, TrendingMemecoin, TrendingMemecoinDetails } from '../lib/api'
 import { fetchTrendingMemecoinDetails } from '../lib/api'
 import { currencyOptions, currencyRates, formatCurrency, selectedCurrency } from '../lib/currency'
@@ -1057,18 +1058,24 @@ function formatChartPrice(value: number) {
   const currency = selectedCurrency.value
   const locale = currencyOptions.find((option) => option.code === currency)?.locale || 'en-US'
   const rate = currencyRates.value[currency]
+  const chartWidth = chartContainerRef.value?.clientWidth
+  const isCompactChart = window.matchMedia('(max-width: 480px)').matches
+    || (chartWidth !== undefined && chartWidth > 0 && chartWidth <= 360)
+  const significantDigits = isCompactChart ? 6 : 12
   if (!rate) {
     return `${new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: 'USD',
-      maximumSignificantDigits: 12,
+      maximumSignificantDigits: significantDigits,
     }).format(value)} USD`
   }
   const convertedValue = value * rate
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
-    maximumSignificantDigits: Math.abs(convertedValue) < 0.1 ? 12 : 9,
+    maximumSignificantDigits: isCompactChart
+      ? significantDigits
+      : Math.abs(convertedValue) < 0.1 ? 12 : 9,
   }).format(convertedValue)
 }
 
@@ -1259,6 +1266,12 @@ function reviewContract() {
                   </section>
                   <small class="chart-source">{{ hasHistoricalChart ? `TradingView Lightweight Charts · ${chartStyle === 'candles' ? 'OHLC candles' : 'closing price'} + live updates · ${details?.market.dex || coin.dex} pool · ${chartHistorySourceLabel}` : `TradingView Lightweight Charts · live price observations (not historical OHLC) · ${details?.market.dex || coin.dex} pool · DexScreener market feed` }}</small>
                 </section>
+
+                <MarketTradePanel
+                  :coin="coin"
+                  :venues="listings"
+                  :fallback-pair-url="details?.market.pairUrl || coin.pairUrl"
+                />
 
                 <section v-if="holderMapAvailable" class="holder-map-panel" aria-label="Token holder bubble map">
                   <header class="holder-map-header">
@@ -1754,5 +1767,26 @@ function reviewContract() {
 .price-chart-section:fullscreen .chart-history-note,
 .price-chart-section:fullscreen .chart-source {
   font-size: clamp(10px, 0.8vw, 12px);
+}
+.detail-primary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(290px, 340px);
+  align-items: start;
+  gap: 14px;
+}
+.price-chart-section { grid-column: 1; grid-row: 1; }
+.detail-primary > :deep(.trade-panel) { grid-column: 2; grid-row: 1; }
+.holder-map-panel,
+.metrics-market-layout,
+.detail-risk { grid-column: 1 / -1; }
+.holder-map-panel,
+.metrics-market-layout { margin-top: 0; }
+@media (max-width: 900px) {
+  .detail-primary { grid-template-columns: minmax(0, 1fr); }
+  .price-chart-section,
+  .detail-primary > :deep(.trade-panel),
+  .holder-map-panel,
+  .metrics-market-layout,
+  .detail-risk { grid-column: 1; grid-row: auto; }
 }
 </style>

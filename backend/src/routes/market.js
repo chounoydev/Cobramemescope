@@ -165,6 +165,7 @@ router.get('/trending/:chainId/:address', detailsLimiter, async (request, respon
   const chainId = String(request.params.chainId || '').toLowerCase()
   const address = String(request.params.address || '').trim()
   const interval = String(request.query.interval || '1h')
+  const chartOnly = request.query.chartOnly === 'true'
   const allowedIntervals = new Set(['5s', '15s', '30s', '1m', '5m', '15m', '30m', '1h', '2h', '3h', '5h', '8h', '1d', '1w', '1mo'])
   const validSuiAddress = chainId === 'sui' && /^0x[0-9a-f]{1,64}::[a-z_][a-z0-9_]*::[a-z_][a-z0-9_]*$/i.test(address)
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(chainId)
@@ -174,8 +175,14 @@ router.get('/trending/:chainId/:address', detailsLimiter, async (request, respon
   if (!allowedIntervals.has(interval)) return response.status(400).json({ error: 'Invalid chart interval.' })
 
   try {
-    const details = await getTrendingMemecoinDetails(chainId, address, interval)
+    const details = await getTrendingMemecoinDetails(chainId, address, interval, {
+      includeSecurity: !chartOnly,
+      recordQuote: !chartOnly,
+    })
     if (!details) {
+      if (chartOnly) {
+        return response.status(404).json({ error: 'No market pair was found for this token.' })
+      }
       const promotion = chainId === 'solana'
         ? (await getActivePromotions()).find((token) => token.address === address)
         : null
@@ -190,6 +197,7 @@ router.get('/trending/:chainId/:address', detailsLimiter, async (request, respon
       })
     }
     response.set('Cache-Control', 'no-store')
+    if (chartOnly) return response.json({ chart: details.chart })
     response.json(details)
   } catch (error) {
     next(error)

@@ -32,6 +32,7 @@ export type TrendingMemecoin = {
   dex: string
   ageHours: number | null
   pairCreatedAt?: number | null
+  holderCount?: number | null
   priceUsd: number | null
   marketCapUsd?: number | null
   change5m?: number | null
@@ -56,8 +57,11 @@ export type TrendingMemecoin = {
   watchStartedAt?: string
   watchStartPriceUsd?: number | null
   lastObservedPriceUsd?: number | null
+  lastPriceAlertPriceUsd?: number | null
   lastPriceAlertPercent?: number
   lastPriceAlertAt?: string
+  lastLiquidityAlertUsd?: number | null
+  lastLiquidityAlertAt?: string
   risk: {
     level: 'critical' | 'danger' | 'caution' | 'limited' | 'clear'
     label: string
@@ -696,6 +700,23 @@ export async function fetchTrendingMemecoinDetails(chainId: string, address: str
   const payload = await readApiResponse<TrendingMemecoinDetails & { error?: string }>(response, 'Could not load token market details. The API may be unavailable or timed out.')
   if (!response.ok || !payload.market || !Array.isArray(payload.chart?.points)) throw new Error(payload.error || 'Could not load token market details.')
   return payload
+}
+
+export async function fetchTrendingMemecoinSparkline(
+  chainId: string,
+  address: string,
+  signal?: AbortSignal,
+): Promise<TrendingMemecoinDetails['chart']['points']> {
+  const query = new URLSearchParams({ interval: '1h', chartOnly: 'true' })
+  const response = await fetch(`${apiBaseUrl}/api/market/trending/${encodeURIComponent(chainId)}/${encodeURIComponent(address)}?${query}`, { signal })
+  const payload = await readApiResponse<{ chart?: TrendingMemecoinDetails['chart']; error?: string }>(
+    response,
+    'Could not load this token’s 24-hour price trend.',
+  )
+  if (!response.ok || !Array.isArray(payload.chart?.points)) {
+    throw new Error(payload.error || 'Could not load this token’s 24-hour price trend.')
+  }
+  return payload.chart.points
 }
 
 export async function fetchTrackedMarketUpdates(tokens: { chainId: string; address: string }[]): Promise<TrackedMarketUpdate[]> {

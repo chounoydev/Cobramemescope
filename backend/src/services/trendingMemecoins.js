@@ -51,10 +51,10 @@ const maxNewPairRiskScans = 24
 const maxTrendingRiskScans = 24
 const riskReviewCacheTtlMs = 10 * 60_000
 const maxRiskReviewCacheEntries = 2_000
-const newPairChainTargets = { solana: 150, bsc: 60, ethereum: 60, base: 60 }
+const newPairChainTargets = { solana: 200, bsc: 60, ethereum: 60, base: 60 }
 const newPoolMaxAgeMs = 30 * 24 * 60 * 60 * 1000
-const geckoDiscoveryPageCounts = { solana: 2, bsc: 1 }
-const geckoNewPoolPageCounts = { solana: 2, bsc: 1, ethereum: 1, base: 1 }
+const geckoDiscoveryPageCounts = { solana: 3, bsc: 1 }
+const geckoNewPoolPageCounts = { solana: 3, bsc: 1, ethereum: 1, base: 1 }
 const minimumLiquidityUsd = 5_000
 const minimumVolume24hUsd = 1_000
 const minimumSolanaLiquidityUsd = 500
@@ -198,8 +198,10 @@ export function shouldRetainMemecoin(coin) {
   const marketCapUsd = Number(coin?.marketCapUsd)
   const qualityScore = Number(coin?.qualityScore)
   const riskLevel = String(coin?.risk?.level || '').toLowerCase()
+  const flaggedCount = Number(coin?.risk?.flaggedCount)
 
   if (riskLevel === 'danger' || riskLevel === 'critical') return false
+  if (Number.isFinite(flaggedCount) && flaggedCount > 0) return false
   if (Number.isFinite(marketCapUsd) && marketCapUsd > 0 && marketCapUsd < minimumRemovalMarketCapUsd) return false
   if (Number.isFinite(qualityScore)
     && qualityScore < minimumQualityScore
@@ -267,6 +269,7 @@ function candidateFromPair(profile, pair, includeAllPairs = false, includeOlderP
     dex: pair.dexId || 'DEX',
     ageHours,
     pairCreatedAt: createdAtMs,
+    holderCount: null,
     priceUsd: numberOrNull(pair.priceUsd),
     marketCapUsd: numberOrNull(pair.marketCap),
     change5m,
@@ -362,34 +365,47 @@ function summarizeMarketRisk(candidate) {
 async function reviewCandidate(candidate) {
   const key = `${candidate.chainId}:${normalizeTokenAddress(candidate.chainId, candidate.address)}`
   const cached = riskReviewCache.get(key)
-  if (cached && cached.expiresAt > Date.now()) return { ...candidate, risk: cached.risk }
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ...candidate, risk: cached.risk, holderCount: cached.holderCount }
+  }
 
   let pending = pendingRiskReviews.get(key)
   if (!pending) {
     pending = scanContract(candidate.address, { marketPairs: [candidate._pair] })
-      .then(summarizeRisk)
+      .then((report) => {
+        const holderCount = numberOrNull(report.security?.holderCount)
+        return {
+          risk: summarizeRisk(report),
+          holderCount: holderCount !== null && Number.isInteger(holderCount) && holderCount >= 0
+            ? holderCount
+            : null,
+        }
+      })
       .catch(() => ({
-        level: 'limited',
-        label: 'REVIEW UNAVAILABLE',
-        flaggedCount: 0,
-        cautionCount: 0,
-        unknownCount: 1,
-        reasons: ['Contract risk providers did not return a usable review; available market indicators are shown.'],
+        risk: {
+          level: 'limited',
+          label: 'REVIEW UNAVAILABLE',
+          flaggedCount: 0,
+          cautionCount: 0,
+          unknownCount: 1,
+          reasons: ['Contract risk providers did not return a usable review; available market indicators are shown.'],
+        },
+        holderCount: null,
       }))
     pendingRiskReviews.set(key, pending)
   }
 
   try {
-    const risk = await pending
+    const review = await pending
     if (!riskReviewCache.has(key) && riskReviewCache.size >= maxRiskReviewCacheEntries) {
       const oldestKey = riskReviewCache.keys().next().value
       if (oldestKey) riskReviewCache.delete(oldestKey)
     }
     riskReviewCache.set(key, {
-      risk,
-      expiresAt: Date.now() + (risk.label === 'REVIEW UNAVAILABLE' ? 60_000 : riskReviewCacheTtlMs),
+      ...review,
+      expiresAt: Date.now() + (review.risk.label === 'REVIEW UNAVAILABLE' ? 60_000 : riskReviewCacheTtlMs),
     })
-    return { ...candidate, risk }
+    return { ...candidate, ...review }
   } finally {
     if (pendingRiskReviews.get(key) === pending) pendingRiskReviews.delete(key)
   }
@@ -1356,7 +1372,12 @@ function getDetailSecurityScan(chainId, address, pair) {
   return pending
 }
 
-export async function getTrendingMemecoinDetails(chainId, address, interval = '1h') {
+export async function getTrendingMemecoinDetails(
+  chainId,
+  address,
+  interval = '1h',
+  { includeSecurity = true, recordQuote = true } = {},
+) {
   const pairs = await fetchJson(`${pairsUrl}${encodeURIComponent(chainId)}/${encodeURIComponent(address)}`)
   const tokenAddress = normalizeTokenAddress(chainId, address)
   const matchingPairs = (Array.isArray(pairs) ? pairs : []).filter((pair) => pair.chainId === chainId
@@ -1364,20 +1385,24 @@ export async function getTrendingMemecoinDetails(chainId, address, interval = '1
   matchingPairs.sort((left, right) => (numberOrNull(right.liquidity?.usd) || 0) - (numberOrNull(left.liquidity?.usd) || 0))
   const pair = matchingPairs[0]
   if (!pair) return null
-  const scanPromise = chainId === 'sui' ? Promise.resolve(null) : getDetailSecurityScan(chainId, address, pair)
+  const scanPromise = !includeSecurity || chainId === 'sui'
+    ? Promise.resolve(null)
+    : getDetailSecurityScan(chainId, address, pair)
   let serverTrackingConfigured = false
   let serverTrackingUnavailable = false
-  try {
-    const tracking = await recordViewedMarketQuote(
-      chainId,
-      tokenAddress,
-      numberOrNull(pair.priceUsd),
-      numberOrNull(pair.marketCap),
-    )
-    serverTrackingConfigured = tracking.configured
-  } catch (error) {
-    serverTrackingUnavailable = true
-    console.warn(`Could not save server chart history for ${chainId}:${tokenAddress}: ${error.message}`)
+  if (recordQuote) {
+    try {
+      const tracking = await recordViewedMarketQuote(
+        chainId,
+        tokenAddress,
+        numberOrNull(pair.priceUsd),
+        numberOrNull(pair.marketCap),
+      )
+      serverTrackingConfigured = tracking.configured
+    } catch (error) {
+      serverTrackingUnavailable = true
+      console.warn(`Could not save server chart history for ${chainId}:${tokenAddress}: ${error.message}`)
+    }
   }
 
   let chartPoints = []

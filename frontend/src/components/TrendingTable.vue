@@ -5,7 +5,7 @@ import type { TrendingMemecoin } from '../lib/api'
 import { formatCurrency } from '../lib/currency'
 
 type MarketTimeframe = 'm5' | 'h1' | 'h6' | 'h24'
-type SortKey = 'rank' | 'quality' | 'marketCap' | 'age' | 'change' | 'liquidity' | 'volume'
+type SortKey = 'rank' | 'quality' | 'marketCap' | 'age' | 'change' | 'liquidity' | 'volume' | 'holders'
 
 const props = withDefaults(defineProps<{
   coins: TrendingMemecoin[]
@@ -145,6 +145,7 @@ function sortValue(coin: TrendingMemecoin, key: Exclude<SortKey, 'rank'>) {
   if (key === 'age') return coin.ageHours
   if (key === 'change') return movement(coin)
   if (key === 'liquidity') return coin.liquidityUsd
+  if (key === 'holders') return coin.holderCount ?? null
   return coin.volume24h
 }
 
@@ -196,7 +197,7 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
 
 <template>
   <div class="trending-table-wrap" role="region" aria-label="Market listings; swipe horizontally to view all metrics" tabindex="0">
-    <div class="table-swipe-hint" aria-hidden="true"><span>←</span> SWIPE FOR LIQUIDITY, VOLUME &amp; RISK <span>→</span></div>
+    <div class="table-swipe-hint" aria-hidden="true"><span>←</span> SWIPE FOR HOLDERS, LIQUIDITY, VOLUME &amp; RISK <span>→</span></div>
     <div class="table-tools"><span>{{ sortedCoins.length ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedCoins.length)} of ${sortedCoins.length}` : '0 results' }}</span></div>
     <table class="trending-table">
       <thead>
@@ -206,6 +207,7 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
           <th><button type="button" @click.stop="toggleSort('marketCap')">Market cap<span>{{ sortKey === 'marketCap' ? (sortDescending ? ' ↓' : ' ↑') : '' }}</span></button></th>
           <th><button type="button" @click.stop="toggleSort('age')">Pool age<span>{{ sortKey === 'age' ? (sortDescending ? ' ↓' : ' ↑') : '' }}</span></button></th>
           <th><button type="button" @click.stop="toggleSort('change')">{{ timeframe === 'm5' ? '5M' : timeframe === 'h1' ? '1H' : timeframe === 'h6' ? '6H' : '24H' }} move<span>{{ sortKey === 'change' ? (sortDescending ? ' ↓' : ' ↑') : '' }}</span></button></th>
+          <th><button type="button" @click.stop="toggleSort('holders')">Holders<span>{{ sortKey === 'holders' ? (sortDescending ? ' ↓' : ' ↑') : '' }}</span></button></th>
           <th><button type="button" @click.stop="toggleSort('liquidity')">Liquidity<span>{{ sortKey === 'liquidity' ? (sortDescending ? ' ↓' : ' ↑') : '' }}</span></button></th>
           <th><button type="button" @click.stop="toggleSort('volume')">24h volume<span>{{ sortKey === 'volume' ? (sortDescending ? ' ↓' : ' ↑') : '' }}</span></button></th>
           <th>Buys / sells</th><th>Risk review</th><th>Actions</th>
@@ -223,6 +225,7 @@ function riskIcon(level: TrendingMemecoin['risk']['level']) {
           <td class="numeric-cell">{{ coin.marketCapUsd == null ? '—' : formatUsd(coin.marketCapUsd) }}</td>
           <td class="numeric-cell">{{ formatAge(coin) }}</td>
           <td class="move-cell" :class="movement(coin) !== null && movement(coin)! >= 0 ? 'move-up' : movement(coin) !== null ? 'move-down' : ''">{{ formatChange(movement(coin)) }}<small>{{ coin.momentumLabel }}<span v-if="coin.marketStatus && !coin.momentumLabel.includes(coin.marketStatus)"> · {{ coin.marketStatus }}</span></small></td>
+          <td class="numeric-cell" :title="coin.holderCount == null ? 'Holder count is not currently available from the risk review provider.' : 'Holder count reported by the risk review provider.'">{{ coin.holderCount == null ? '—' : formatActivity(coin.holderCount) }}</td>
           <td class="liquidity-cell" :class="coin.liquidityUsd !== null && coin.liquidityUsd < 10_000 ? 'low-liquidity' : ''">
             <strong>{{ formatUsd(coin.liquidityUsd) }}</strong>
             <small v-if="liquidityChange(coin)" :class="liquidityChange(coin)!.amount > 0 ? 'liquidity-up' : liquidityChange(coin)!.amount < 0 ? 'liquidity-down' : 'liquidity-flat'" :title="`Liquidity change since the previous feed refresh: ${liquidityChange(coin)!.percent > 0 ? '+' : ''}${liquidityChange(coin)!.percent.toFixed(2)}%`">

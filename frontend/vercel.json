@@ -6,7 +6,7 @@
   "outputDirectory": "dist",
   "headers": [
     {
-      "source": "/downloads/SHIBA-RUG-CHECKER-v1.24.apk",
+      "source": "/downloads/SHIBA-RUG-CHECKER-v1.25.apk",
       "headers": [
         {
           "key": "Content-Type",

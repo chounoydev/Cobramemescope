@@ -8,6 +8,12 @@
   --green: #55815a;
   --green-soft: #eaf3e8;
   --red: #c96c64;
+  --jupiter-plugin-primary: 122, 247, 179;
+  --jupiter-plugin-background: 7, 19, 24;
+  --jupiter-plugin-primaryText: 225, 237, 228;
+  --jupiter-plugin-warning: 239, 190, 75;
+  --jupiter-plugin-interactive: 20, 37, 42;
+  --jupiter-plugin-module: 10, 25, 30;
 }
 
 #app { min-height: 100vh; }

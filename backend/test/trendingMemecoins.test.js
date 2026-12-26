@@ -15,3 +15,16 @@ test('rejects dangerous pairs and retains qualified pairs at the cap threshold',
   assert.equal(shouldRetainMemecoin({ marketCapUsd: 20_000, qualityScore: 50, risk: { level: 'clear' } }), true)
   assert.equal(shouldRetainMemecoin({ marketCapUsd: 100_000, qualityScore: 80, risk: { level: 'critical' } }), false)
 })
+
+test('rejects any reported red flag while retaining unreviewed launches for transparent discovery', () => {
+  assert.equal(shouldRetainMemecoin({
+    marketCapUsd: 100_000,
+    qualityScore: 90,
+    risk: { level: 'caution', flaggedCount: 1 },
+  }), false)
+  assert.equal(shouldRetainMemecoin({
+    marketCapUsd: 100_000,
+    qualityScore: 90,
+    risk: { level: 'limited', flaggedCount: 0, unknownCount: 1 },
+  }), true)
+})
